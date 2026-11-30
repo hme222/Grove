@@ -132,7 +132,7 @@ moisture model, no reminders and no care actions. It moves through seed,
 sprouting and ready, and at ready Pip asks "Ready to meet a real one?". The
 component exists in `grove-frontend/src/nook/ReadinessPanel.jsx`.
 
-### Build check (Nov 30, 2026, code read plus tests; no live session)
+### Build check (Nov 30, 2026: code read, tests, and one live walkthrough)
 
 The path exists in the code: onboarding, then the quiz (answer "I don't own a
 plant yet", which maps to the `seedling` track in `grove-backend/tracks.py`),
@@ -142,8 +142,35 @@ then a lesson, then the nook offer after the first finished lesson
 lesson test (`LessonPages.test.js`, "a lesson without a soil test ends in mark
 done") that timed out at 5 s in my runs, and which test failed varied between
 runs. That looks like slow test timing, not a logic failure, but I haven't
-confirmed it. I did not click through the path in a running app, so "reachable
-end to end" is still **unconfirmed** until someone does.
+confirmed it. I then ran the app locally (backend on a throwaway database, so real data
+was untouched) and walked the Branch B path as a fresh account at phone width
+in Chromium, driven by a script. **The path works end to end**: sign-up, three
+setup screens, the four-question quiz answering "I don't own a plant yet", the
+"Your spot's light" lesson (4 cards, with a "Sources for this lesson" link), the
+nook offer, the nook, picking a Snake Plant, three steps to Ready, and "Add a
+plant" opening the add-plant screen. A simulated save failure showed "Couldn't
+save that. Try again.", kept progress, and the retry worked. Progress survived a
+reload. Declining the offer, then opening `/nook`, shows "Pip's nook is off" with
+a "Turn on Pip's nook" button. Not tested: desktop width, large text, a screen
+reader, reduced motion, or a real device.
+
+What the walkthrough showed that matters for sessions:
+
+- **Two dialogs at once.** Finishing the first lesson shows the "Lesson done"
+  dialog and the nook offer together. The offer's buttons are covered until the
+  person dismisses the lesson dialog, and both are marked as modal. Expect
+  confusion or a missed offer; watch for it, and record it as a build issue.
+- **The home screen leans on a plant.** For a no-plant account, Today says "Add
+  your first plant" and the welcome banner says "add a plant, log one care
+  action, take one photo. That's the loop." That bears directly on the "not
+  pushed to get a plant" measure.
+- **Copy tension.** Onboarding says "FloraGrove does not gamify your plants",
+  and a few screens later the app offers a pixel room that grows as you learn.
+  The spec says the nook never scores a plant, but ask people how the two fit.
+- **The quiz asks about plants twice.** Question 1 offers "I don't have any
+  yet" and question 2 ("A leaf turns yellow...") offers "I don't own a plant
+  yet" too.
+- **Sign-up took several seconds** with a spinner ("Creating account...").
 
 Differences from the spec that change how to run Branch B:
 
@@ -155,8 +182,8 @@ Differences from the spec that change how to run Branch B:
   I can't hide it without a code change. Don't direct participants to it; if
   one taps it, note what they expect it to do. It shows no lesson content, so
   nothing unreviewed is presented as advice.
-- **The ready state states a watering interval** ("usually likes water about
-  every N days"). It falls back to 7 when a species has no
+- **The ready state states a watering interval** (the Snake Plant showed "about
+  every 14 days"). It falls back to 7 when a species has no
   `default_watering_days`. I haven't verified a source for those values. Per
   the repo rule, don't present it as verified plant-care advice: ask
   participants what they make of it, and log the species used.
