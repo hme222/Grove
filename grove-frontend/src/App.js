@@ -258,8 +258,9 @@ function AppRoutes() {
     if (first) navigate(lessonPath(first));
   };
 
-  // Pip's nook is offered once, after a new user's first real action. It waits for the first-run flow and the quiz.
-  const showOffer = !flowOpen && !showQuiz && !offerDone && shouldShowNookOffer(user);
+  // Pip's nook is offered once, after a new user's first real action. It waits for the first-run flow and the quiz,
+  // and while they are inside a lesson (so it never stacks on the "Lesson done" dialog).
+  const showOffer = !flowOpen && !showQuiz && !offerDone && shouldShowNookOffer(user, location.pathname);
 
   const handleOfferDone = (saved) => {
     updateUser(saved);

@@ -1,7 +1,7 @@
 import { unlockedItems, pipLine, lookLine, READINESS_STEP_LABELS, CONDITION_LABELS } from './nookCopy';
 import { pipMood } from './pipMood';
 import { backingScale } from './scale';
-import { shouldShowNookOffer, hasFinishedALesson } from './offerGate';
+import { shouldShowNookOffer, hasFinishedALesson, isOnLessonPage } from './offerGate';
 import { buildView } from './buildView';
 
 describe('nookCopy', () => {
@@ -113,6 +113,17 @@ describe('the nook offer gate', () => {
   test('does not show to long-time users with no saved track, or before onboarding ends', () => {
     expect(shouldShowNookOffer({ ...ready, primary_track: undefined })).toBe(false);
     expect(shouldShowNookOffer({ ...ready, onboarding_complete: false })).toBe(false);
+  });
+
+  test('waits while the person is inside a lesson, then shows when they leave it', () => {
+    const done = { ...ready, first_care_celebrated: false, tutorials_seen: ['lesson:light-basics'] };
+    expect(shouldShowNookOffer(done, '/lessons/light-basics')).toBe(false);
+    expect(shouldShowNookOffer(done, '/lessons/soil-finger-test')).toBe(false);
+    expect(shouldShowNookOffer(done, '/lessons')).toBe(true);
+    expect(shouldShowNookOffer(done, '/care/today')).toBe(true);
+    expect(isOnLessonPage('/lessons/x')).toBe(true);
+    expect(isOnLessonPage('/lessons')).toBe(false);
+    expect(isOnLessonPage(undefined)).toBe(false);
   });
 
   test('handles a missing user and odd data', () => {

@@ -170,3 +170,69 @@ describe('getting ready', () => {
     expect(q('readiness-panel')).not.toBeNull();
   });
 });
+
+describe('focus and announcements', () => {
+  const rerender = (props) => act(async () => { root.render(<ReadinessPanel busy={false} onStart={jest.fn()} onStep={jest.fn()} {...props} />); });
+
+  test('the state line is a polite status, so a change is announced', async () => {
+    await mount({ readiness: READY() });
+    expect(q('readiness-state').getAttribute('role')).toBe('status');
+  });
+
+  test('after marking a step done, focus moves to the next step instead of the page', async () => {
+    await mount({ readiness: READY() });
+    q('readiness-step-light-spot').focus();
+    await click(q('readiness-step-light-spot'));
+    await rerender({ readiness: READY({ state: 'sprouting', steps: [{ id: 'light-spot', done: true }, { id: 'drainage', done: false }, { id: 'soil-mix', done: false }] }) });
+    expect(document.activeElement).toBe(q('readiness-step-drainage'));
+  });
+
+  test('after the last step, focus moves to "Add a plant"', async () => {
+    const almost = READY({ state: 'sprouting', steps: [{ id: 'light-spot', done: true }, { id: 'drainage', done: true }, { id: 'soil-mix', done: false }] });
+    await mount({ readiness: almost });
+    await click(q('readiness-step-soil-mix'));
+    await rerender({ readiness: READY({ state: 'ready', steps: almost.steps.map((s) => ({ ...s, done: true })) }) });
+    expect(document.activeElement).toBe(q('readiness-add-plant'));
+  });
+
+  test('focus does not move when the save has not changed anything', async () => {
+    await mount({ readiness: READY() });
+    q('readiness-step-light-spot').focus();
+    await click(q('readiness-step-light-spot'));
+    expect(document.activeElement).toBe(q('readiness-step-light-spot'));
+  });
+
+  test('after picking a plant, focus goes to the plant heading', async () => {
+    await mount();
+    await type(q('readiness-query'), 'snake');
+    await submit();
+    await flush();
+    await click(q('readiness-result-s1'));
+    await rerender({ readiness: READY() });
+    expect(document.activeElement.tagName).toBe('H2');
+    expect(document.activeElement.textContent).toContain('Getting ready for a Snake Plant');
+  });
+
+  test('"Pick a different plant" puts focus in the search box, and "Keep" returns it to the heading', async () => {
+    await mount({ readiness: READY() });
+    await click(q('readiness-change'));
+    expect(document.activeElement).toBe(q('readiness-query'));
+    const keep = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Keep Snake Plant');
+    await click(keep);
+    expect(document.activeElement.tagName).toBe('H2');
+  });
+
+  test('a search says how many plants it found, and none when nothing matches', async () => {
+    await mount();
+    expect(q('readiness-results-status').textContent).toBe('');
+    await type(q('readiness-query'), 'plant');
+    await submit();
+    await flush();
+    expect(q('readiness-results-status').getAttribute('role')).toBe('status');
+    expect(q('readiness-results-status').textContent).toBe('2 plants found.');
+    speciesAPI.search.mockResolvedValue({ data: [] });
+    await submit();
+    await flush();
+    expect(q('readiness-results-status').textContent).toBe('No plants found. Try another name.');
+  });
+});
