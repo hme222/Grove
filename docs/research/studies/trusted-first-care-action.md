@@ -151,8 +151,9 @@ nook offer, the nook, picking a Snake Plant, three steps to Ready, and "Add a
 plant" opening the add-plant screen. A simulated save failure showed "Couldn't
 save that. Try again.", kept progress, and the retry worked. Progress survived a
 reload. Declining the offer, then opening `/nook`, shows "Pip's nook is off" with
-a "Turn on Pip's nook" button. Not tested: desktop width, large text, a screen
-reader, reduced motion, or a real device.
+a "Turn on Pip's nook" button. Not tested in this walkthrough: desktop width, or
+a real device. Large text, reduced motion, focus order and screen reader
+attributes were checked afterward (below); a real screen reader was not.
 
 What the walkthrough showed that matters for sessions:
 
@@ -208,8 +209,28 @@ width, Chromium):
   no CSS animations ran with the setting on. I could not show the nook canvas
   animating with the setting off within 6 seconds, so the live comparison is
   inconclusive; the code path and its tests are the evidence.
-- **Not checked:** focus order and screen reader announcements for the offer and
-  the readiness panel.
+
+Focus order and announcements (checked live by keyboard in Chromium, Nov 30,
+2026; I read the accessibility attributes but did **not** run a real screen
+reader such as VoiceOver or TalkBack):
+
+- **Nook offer: works.** It is a modal dialog named "Pip has a room" with its
+  description attached. Focus lands on the heading, Tab cycles only between
+  "Not now" and "Try the room", and focus never reaches the page behind it.
+  Escape closes it as "Not now" and focus returns to the main content.
+- **Readiness panel: focus is lost.** After picking a plant (the search form
+  disappears) and after each "Mark done" (the button is replaced by "Done"),
+  focus drops to the page body. A keyboard or screen reader user starts over
+  from the top of the page after every step.
+- **Readiness panel: changes are not announced.** The state line ("Seed",
+  "Sprouting", "Ready") is not in a live region, so the change after a step is
+  silent. The search results and "No plants found" are not announced either.
+- **Not checked:** an actual screen reader (the wording a person hears), other
+  browsers, and a real device.
+
+For sessions: a participant who uses a keyboard or screen reader will likely
+get lost in the readiness panel. Expect it, note it, and don't count it as the
+participant's error.
 
 ### Screener (Branch B)
 
