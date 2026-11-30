@@ -1,7 +1,7 @@
 # Study 001: trusted first care action
 
-Status: **draft - primary audience confirmed; recruitment definition and
-decision owner require confirmation**
+Status: **draft - primary audience and recruitment definition confirmed;
+decision owner and Branch B build readiness require confirmation**
 
 Run ID: `GROVE-RES-001`
 
@@ -19,12 +19,18 @@ Before recruitment, the founder must confirm:
 
 - ~~The operational definition of "new"~~ Confirmed Nov 30, 2026: see
   [new-plant-owner-definition.md](../new-plant-owner-definition.md). Where the
-  screener list below differs, the confirmed definition wins. It includes
-  people with no plant yet, who can't do this study's add-a-plant task as
-  written (see the definition's open issue).
+  screener list below differs, the confirmed definition wins.
 - Who makes the continue/revise/pause decision.
 
-Proposed screener requirements:
+The definition includes people with no plant yet. This study therefore has two
+branches, analyzed separately and never pooled:
+
+- **Branch A: has a plant.** Everything in this document outside the Branch B
+  section.
+- **Branch B: no plant yet.** Uses the virtual readiness plant. See
+  "Branch B" below.
+
+Proposed screener requirements for **Branch A**:
 
 - Identifies as new to caring for indoor plants.
 - Currently owns or regularly cares for at least one indoor plant.
@@ -35,13 +41,13 @@ Do not recruit experienced collectors, florists, plant influencers, or
 horticulturalists into this MVP study. Those audiences require later,
 separately analyzed studies.
 
-## Hypothesis
+## Hypothesis (Branch A)
 
 If Grove turns one real plant into a clear, editable next action while showing
 the limits of AI advice, participants will complete a first care action and
 remain appropriately willing to question or override the system.
 
-## Riskiest assumptions
+## Riskiest assumptions (Branch A)
 
 1. A new plant owner recognizes a real problem in their current care process.
 2. "Care Today" is more useful than a static collection after first setup.
@@ -49,7 +55,7 @@ remain appropriately willing to question or override the system.
 4. The participant can recover when the system is wrong.
 5. Grove's calm, non-gamified framing helps rather than obscures the next step.
 
-## Artifact under test
+## Artifact under test (Branch A)
 
 Use the smallest end-to-end slice of the current local product:
 
@@ -60,9 +66,9 @@ Use the smallest end-to-end slice of the current local product:
 5. Decide whether care is actually needed
 6. Log, postpone, or correct the action
 
-Do not test community, swaps, badges, rooms, and bouquets in this study.
+Do not test community, swaps, badges, rooms, and bouquets in Branch A.
 
-## Tasks
+## Tasks (Branch A)
 
 The moderator gives context, not navigation instructions.
 
@@ -76,7 +82,7 @@ The moderator gives context, not navigation instructions.
 5. Simulate an AI or upload failure. Ask: "Continue without losing your work."
 6. Ask the participant to find and change the schedule or care record.
 
-## Measures
+## Measures (Branch A)
 
 ### Behavioral
 
@@ -101,7 +107,7 @@ The moderator gives context, not navigation instructions.
 - Failure preserves participant input.
 - No dead end requires hidden moderator help.
 
-## Proposed decision threshold
+## Proposed decision threshold (Branch A)
 
 This threshold is a proposal to approve before the first scored session:
 
@@ -115,6 +121,118 @@ This threshold is a proposal to approve before the first scored session:
 
 The first session is a guide pilot and is not included in the scored set unless
 the script remains unchanged.
+
+## Branch B: no plant yet (virtual readiness plant)
+
+Founder decision, Nov 30, 2026: people with no plant yet use the virtual plant
+instead of "add one real plant". The virtual plant is the **seedling
+readiness plant** in
+`docs/superpowers/specs/2026-10-13-pip-room-design.md`. It has no needs, no
+moisture model, no reminders and no care actions. It moves through seed,
+sprouting and ready, and at ready Pip asks "Ready to meet a real one?". The
+component exists in `grove-frontend/src/nook/ReadinessPanel.jsx`.
+
+**Unconfirmed:** whether the quiz, lesson, nook offer and readiness plant are
+reachable end to end in the build participants will use. Check before
+scheduling; if they are not, stop and say so rather than testing a mock.
+
+### Screener (Branch B)
+
+- Has no indoor plant today, or has 0 to 2 and is not yet making care
+  decisions (the confirmed 0 to 2 band applies).
+- Plant-curious or wants to be a plant person; ask what draws them to plants
+  rather than whether they have been unsure.
+- Not a plant professional or collector. No Grove involvement.
+
+### Hypothesis (Branch B)
+
+If Grove gives someone with no plant a labeled, needless practice plant and a
+short path toward a real one, they will understand it is not a real plant,
+find the way to a real plant when they want one, and not feel pushed.
+
+### What Branch B can and cannot show
+
+It tests the readiness path. It cannot show whether real-plant care guidance
+is trusted, so no Branch B result counts toward Branch A's thresholds.
+
+### Riskiest assumptions (Branch B)
+
+1. A plant-curious person understands the readiness plant is not real and has
+   no needs.
+2. The path from the readiness plant to a real plant is findable and does not
+   feel like pressure to buy.
+3. Study 001's calm, non-gamified framing (assumption 5 above) and a pixel
+   nook that rewards progress can coexist. The spec calls the nook a
+   gamified 8-bit scene, so this is a real tension to observe, not assume
+   away.
+4. Skipping a step or declining the nook costs the person nothing.
+
+### Artifact under test (Branch B)
+
+1. Onboarding and the quiz that picks a lesson track
+2. One track lesson, ending on its "your turn" action
+3. The nook offer (after a first finished lesson, per the spec)
+4. Pick a species and the readiness plant
+5. One readiness step, then the ready state: "Ready to meet a real one?"
+
+Leave out the **Choose a soil mix** step. The spec says its Chunky Aroid Mix
+content was not reviewed, and plant-care content must not be presented as
+verified without a recorded source. In scope for this branch only: the nook and
+readiness plant. Still out of scope: community, swaps, badges, bouquets.
+
+### Tasks (Branch B)
+
+The moderator gives context, not navigation instructions.
+
+1. "You mentioned you're curious about plants but don't have one yet. Open
+   Grove and start as you would at home."
+2. After the lesson: "What would you do next?"
+3. At the readiness plant: "Tell me what this is, and what it needs from you."
+4. At the ready state: "What would you do now?"
+5. Simulate a failed save or load. Ask: "Continue without losing your
+   progress."
+6. "Skip the next step, or decide you don't want this room. Then tell me how
+   you'd change your mind."
+
+### Measures (Branch B)
+
+Behavioral:
+
+- Completes the quiz and lesson without moderator navigation.
+- Finds the next readiness step, or intentionally declines it.
+- Finds the way to add a real plant, or says when they would.
+- Recovers from the simulated failure without starting over.
+- Skips a step or declines the nook without losing anything.
+
+Attitudinal:
+
+- Describes what the readiness plant is in their own words.
+- Describes whether the nook feels like help or like a game, and whether that
+  fits what they wanted from Grove.
+- Reports whether anything felt like pressure to get a plant.
+
+System:
+
+- The readiness plant is labeled and never shows a need.
+- Failure preserves progress.
+- Nothing presents unreviewed content as verified.
+
+### Proposed decision threshold (Branch B)
+
+A proposal to approve before the first scored Branch B session. Written for
+five scored participants; rescale if the founder sets a different size.
+
+- At least 4 of 5 complete the quiz and lesson without moderator navigation.
+- At least 4 of 5 describe the readiness plant as not a real plant with no
+  needs.
+- At least 4 of 5 find the way to a real plant, or correctly say how they
+  would.
+- Every participant recovers from one failure without losing progress.
+- Zero participants report feeling pushed to get a plant before they want one.
+
+The first Branch B session is a guide pilot and is not scored unless the script
+stays unchanged. Branch B size and recruitment are for the founder to approve;
+do not add Branch B sessions to Branch A's count of five.
 
 ## Severity
 

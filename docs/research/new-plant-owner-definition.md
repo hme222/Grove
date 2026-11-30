@@ -57,18 +57,17 @@ Not quotas, a coverage check so five people don't all look alike:
 ## Study 001 and people with no plant yet
 
 Decided (founder, Nov 30, 2026): the stand-in for someone with no plant is the
-**virtual plant** in the app, in place of "add one real plant". Assumption to
-confirm: this means the practice plant and Pip room that Study 002 read from
-spec v2 and the inline prototype. I haven't checked whether that build is
-ready to put in front of participants.
+**virtual plant**, in place of "add one real plant". In the Pip room spec this
+is the **seedling readiness plant**, which has no needs. Study 001 now has a
+Branch B for it (see `studies/trusted-first-care-action.md`). I haven't
+confirmed the build is reachable end to end for participants.
 
 What this means for the study:
 
 - The no-plant group tests the virtual-plant path only. Their sessions can't
   show whether real-plant care guidance is trusted, and shouldn't be pooled
   with the has-a-plant group.
-- Study 001's artifact list needs a virtual-plant branch, and its thresholds
-  need a separate line for this group.
+- Study 001 has a Branch B with its own tasks and thresholds for this group.
 - Plant-curious people may not have the "recent uncertainty" to describe, so
   the screener should ask what draws them to plants instead.
 
