@@ -1,0 +1,9 @@
+{
+  "runner": "sh .gstack/run-frontend-tests.sh {files}",
+  "dependencies": {
+    "docs/**": [],
+    "grove-landing/**": [],
+    "design/**": []
+  },
+  "strays": { "allow": ["CLAUDE.md"] }
+}
