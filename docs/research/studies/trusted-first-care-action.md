@@ -156,10 +156,12 @@ reader, reduced motion, or a real device.
 
 What the walkthrough showed that matters for sessions:
 
-- **Two dialogs at once.** Finishing the first lesson shows the "Lesson done"
-  dialog and the nook offer together. The offer's buttons are covered until the
-  person dismisses the lesson dialog, and both are marked as modal. Expect
-  confusion or a missed offer; watch for it, and record it as a build issue.
+- **Two dialogs at once (fixed).** Finishing the first lesson showed the "Lesson
+  done" dialog and the nook offer together, with the offer's buttons covered.
+  Commit `87dadc9` makes the offer wait while the person is inside a lesson, and
+  I confirmed in the running app that it now appears after they leave the lesson.
+  If a participant moves straight to the next lesson, the offer waits until they
+  leave the lessons; expect that and note it.
 - **The home screen leans on a plant.** For a no-plant account, Today says "Add
   your first plant" and the welcome banner says "add a plant, log one care
   action, take one photo. That's the loop." That bears directly on the "not
@@ -190,6 +192,24 @@ Differences from the spec that change how to run Branch B:
 - **The nook must be accepted first.** The readiness plant lives on `/nook`,
   so a participant who declines the offer never sees it. That is a finding for
   Task 6, not a setup error.
+
+Large text and reduced motion (checked live, root text size set to 200%, phone
+width, Chromium):
+
+- **Large text:** no sideways scroll or clipped text on the nook offer, the
+  nook, or the ready state, and the offer's buttons stay on screen. Buttons wrap
+  to two or three lines ("Try the room", "Mark done"). The sticky header (about
+  215 px) plus the bottom navigation (137 px) take roughly 38% of a 932 px
+  screen, so the content area is cramped. Usable, not comfortable; worth asking a
+  large-text participant about. I did not measure the sticky header separately
+  or test other phone sizes.
+- **Reduced motion:** the code stops the nook's animation timer and has the same
+  check in the Pip panel and plant tiles, with tests for it. In the running app
+  no CSS animations ran with the setting on. I could not show the nook canvas
+  animating with the setting off within 6 seconds, so the live comparison is
+  inconclusive; the code path and its tests are the evidence.
+- **Not checked:** focus order and screen reader announcements for the offer and
+  the readiness panel.
 
 ### Screener (Branch B)
 
