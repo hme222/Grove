@@ -218,18 +218,25 @@ reader such as VoiceOver or TalkBack):
   description attached. Focus lands on the heading, Tab cycles only between
   "Not now" and "Try the room", and focus never reaches the page behind it.
   Escape closes it as "Not now" and focus returns to the main content.
-- **Readiness panel: focus is lost.** After picking a plant (the search form
-  disappears) and after each "Mark done" (the button is replaced by "Done"),
-  focus drops to the page body. A keyboard or screen reader user starts over
-  from the top of the page after every step.
-- **Readiness panel: changes are not announced.** The state line ("Seed",
-  "Sprouting", "Ready") is not in a live region, so the change after a step is
-  silent. The search results and "No plants found" are not announced either.
-- **Not checked:** an actual screen reader (the wording a person hears), other
+- **Readiness panel: focus was lost (fixed).** After picking a plant (the
+  search form disappears) and after each "Mark done" (the button is replaced
+  by "Done"), focus dropped to the page body, so a keyboard or screen reader
+  user started over from the top after every step.
+- **Readiness panel: changes were not announced (fixed).** The state line
+  ("Seed", "Sprouting", "Ready") was not in a live region, and neither were the
+  search results or "No plants found".
+- **The fix** (`ReadinessPanel.jsx`, with seven new tests): focus goes to the
+  plant heading after a pick, to the next step (or "Add a plant") after a step,
+  and to the search box when changing plants. The state line is a polite
+  status, and each search says "N plants found." or "No plants found." I
+  re-ran the same keyboard walk in the app afterward: focus lands where
+  intended and the state line reads as a live region.
+- **Not checked:** an actual screen reader (the wording a person hears, and
+  whether the announcement and the focus move talk over each other), other
   browsers, and a real device.
 
-For sessions: a participant who uses a keyboard or screen reader will likely
-get lost in the readiness panel. Expect it, note it, and don't count it as the
+For sessions: if a participant who uses a keyboard or screen reader still gets
+lost in the readiness panel, note it, and don't count it as the
 participant's error.
 
 ### Screener (Branch B)
