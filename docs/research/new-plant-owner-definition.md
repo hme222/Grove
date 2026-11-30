@@ -1,7 +1,8 @@
-# "New plant owner": proposed operational definition
+# "New plant owner": operational definition
 
-Status: **proposal for founder approval. Not yet confirmed.** Until approved,
-`docs/product/confirmed-context.md` still lists this definition as unknown.
+Status: **confirmed by the founder, Nov 30, 2026**, and recorded in
+`docs/product/confirmed-context.md`. It is a recruitment rule, not evidence
+that these people have the problem Grove solves.
 
 ## Why define it by behavior, not by label
 

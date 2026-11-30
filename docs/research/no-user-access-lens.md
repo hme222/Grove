@@ -31,14 +31,15 @@ ask for a small, steady commitment to talk to real people.
 1. **Waitlist: 4 signups**, all from the landing page, Oct 22 to Nov 3, 2026
    (count only, checked Nov 30 against the database the backend `.env`
    points at; I haven't confirmed that is the same database the deployed page
-   writes to). Still unknown: whether the signup copy allows research
-   follow-up. Four people is a recruiting trickle, not a sample.
+   writes to). Per Hillary, signups agreed to app updates, not research, so
+   they are not a research pool unless someone asks and they opt in
+   separately. Four people is not a sample either way.
 2. **Survey follow-up consent: yes**, per Hillary. The anonymized CSV has no
    contact fields, so reaching respondents needs the original file, and
    contacting them still needs approval.
-3. **"New plant owner" definition: proposed**, awaiting approval. See
-   [new-plant-owner-definition.md](new-plant-owner-definition.md). Until
-   approved, none of the above can be screened as MVP evidence.
+3. **"New plant owner" definition: confirmed Nov 30, 2026.** See
+   [new-plant-owner-definition.md](new-plant-owner-definition.md). Survey and
+   review evidence can now be screened against it.
 
 ## What this lens suggests, in order
 

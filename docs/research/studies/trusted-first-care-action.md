@@ -17,8 +17,9 @@ The founder-confirmed MVP audience is **new plant owners**.
 
 Before recruitment, the founder must confirm:
 
-- The operational definition of "new," such as self-identification, time since
-  acquiring a first plant, or experience with independent plant care.
+- ~~The operational definition of "new"~~ Confirmed Nov 30, 2026: see
+  [new-plant-owner-definition.md](../new-plant-owner-definition.md). Where the
+  screener list below differs, the confirmed definition wins.
 - Who makes the continue/revise/pause decision.
 
 Proposed screener requirements:

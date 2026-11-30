@@ -53,8 +53,8 @@ and every conclusion links back to raw observations.
 - Primary MVP audience confirmed by founder: new plant owners
 - Later audience sequence confirmed: experienced collectors, then distinct
   florist, plant-influencer, and horticulturalist segments
-- Operational definition of "new plant owner": proposed, awaiting founder
-  approval ([draft](new-plant-owner-definition.md))
+- Operational definition of "new plant owner": confirmed Nov 30, 2026
+  ([definition](new-plant-owner-definition.md))
 - Participants recruited: no
 - Sessions run: no
 - Product conclusions supported by research: no
