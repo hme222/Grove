@@ -22,11 +22,11 @@ survey's "strict-new" band exactly. All of these are required:
 2. **Makes, or will make, the care decisions themselves.** Someone who waters a
    parent's plants while they travel (one survey respondent) is not making
    care decisions.
-3. **Has recently been unsure.** *Proposal, needs founder OK:* with a plant,
-   they were unsure in the last 30 days what it needed (water, light, or
-   looking unwell) and can describe what happened. With no plant yet, they are
-   considering getting one and are unsure what to buy, where it would live, or
-   whether they could keep it alive.
+3. **Has recently been unsure, or is plant-curious.** With a plant, they were
+   unsure in the last 30 days what it needed (water, light, or looking unwell)
+   and can describe what happened. With no plant yet, they are plant-curious or
+   want to be a plant person (founder's wording, Nov 30, 2026). The 30-day
+   bound for the has-a-plant group is still my proposal.
 4. **Not a plant professional or collector, and no Grove involvement.** No
    florists, nursery or garden-center staff, plant influencers, or people
    who have helped build Grove.
@@ -54,14 +54,23 @@ Not quotas, a coverage check so five people don't all look alike:
   accessibility rule in `CLAUDE.md` applies to research as well as screens).
 - A spread of ages and of how often they check on their plants.
 
-## Open issue for Study 001
+## Study 001 and people with no plant yet
 
-Study 001 tests "add one real plant" and "log a care action". Someone with no
-plant yet can't do those tasks as written. Options, for the founder to choose:
-give no-plant participants a plant or a stand-in to add, give them a different
-task (choose a first plant, understand what it needs), or recruit them for a
-separate short study. Until chosen, recruit the has-a-plant group for Study 001
-and hold the no-plant group.
+Decided (founder, Nov 30, 2026): the stand-in for someone with no plant is the
+**virtual plant** in the app, in place of "add one real plant". Assumption to
+confirm: this means the practice plant and Pip room that Study 002 read from
+spec v2 and the inline prototype. I haven't checked whether that build is
+ready to put in front of participants.
+
+What this means for the study:
+
+- The no-plant group tests the virtual-plant path only. Their sessions can't
+  show whether real-plant care guidance is trusted, and shouldn't be pooled
+  with the has-a-plant group.
+- Study 001's artifact list needs a virtual-plant branch, and its thresholds
+  need a separate line for this group.
+- Plant-curious people may not have the "recent uncertainty" to describe, so
+  the screener should ask what draws them to plants instead.
 
 Survey findings about strict-new people (n=14, for example light-confidence
 mean 2.38) now line up with this definition, but they were self-reported and
