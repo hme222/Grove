@@ -33,10 +33,11 @@ segment or used to determine MVP success for new plant owners.
 
 ## Operational definition of "new plant owner" (confirmed Nov 30, 2026)
 
-For MVP research recruitment, a new plant owner cares for 1 or 2 indoor plants
-today, decides the care themselves, was unsure what a plant needed in the last
-30 days and can describe it, and is not a plant professional or collector and
-has no Grove involvement. Full criteria, exclusions, and coverage mix:
+For MVP research recruitment, a new plant owner has 0 to 2 indoor plants
+today (including no plant yet), makes or will make the care decisions
+themselves, has recently been unsure about plant care (or about getting a
+first plant), and is not a plant professional or collector and has no Grove
+involvement. Full criteria, exclusions, and coverage mix:
 [new-plant-owner-definition.md](../research/new-plant-owner-definition.md).
 This is a recruitment rule, not evidence of need.
 

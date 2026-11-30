@@ -19,7 +19,9 @@ Before recruitment, the founder must confirm:
 
 - ~~The operational definition of "new"~~ Confirmed Nov 30, 2026: see
   [new-plant-owner-definition.md](../new-plant-owner-definition.md). Where the
-  screener list below differs, the confirmed definition wins.
+  screener list below differs, the confirmed definition wins. It includes
+  people with no plant yet, who can't do this study's add-a-plant task as
+  written (see the definition's open issue).
 - Who makes the continue/revise/pause decision.
 
 Proposed screener requirements:
