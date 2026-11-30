@@ -151,7 +151,7 @@ export default function ReadinessPanel({ readiness, busy, onStart, onStep }) {
       {readiness.state === 'ready' && (
         <div className="mt-3" data-testid="readiness-ready">
           <p className="font-ui text-sm text-grove-ink">
-            A {readiness.species_name} usually likes water about every {readiness.watering_days} days.
+            A {readiness.species_name} usually likes water about every {readiness.watering_days} days. That is a rough starting point, not a schedule.
           </p>
           <p className="mb-2 font-plant text-base text-grove-root">Ready to meet a real one?</p>
           <button
