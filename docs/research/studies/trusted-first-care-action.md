@@ -185,11 +185,14 @@ Differences from the spec that change how to run Branch B:
   I can't hide it without a code change. Don't direct participants to it; if
   one taps it, note what they expect it to do. It shows no lesson content, so
   nothing unreviewed is presented as advice.
-- **The ready state states a watering interval** (the Snake Plant showed "about
+- **The ready state states a watering interval** (the Snake Plant shows "about
   every 14 days"). It falls back to 7 when a species has no
-  `default_watering_days`. I haven't verified a source for those values. Per
-  the repo rule, don't present it as verified plant-care advice: ask
-  participants what they make of it, and log the species used.
+  `default_watering_days`. The species file cites sources such as RHS for each
+  plant, but the number itself is a curated default, not a quoted figure, and I
+  have not checked it against those sources. The panel now adds "That is a
+  rough starting point, not a schedule." Per the repo rule, still don't present
+  it as verified plant-care advice: ask participants what they make of it, and
+  log the species used. Each species' figure still needs a recorded source.
 - **The nook must be accepted first.** The readiness plant lives on `/nook`,
   so a participant who declines the offer never sees it. That is a finding for
   Task 6, not a setup error.
@@ -234,6 +237,14 @@ reader such as VoiceOver or TalkBack):
 - **Not checked:** an actual screen reader (the wording a person hears, and
   whether the announcement and the focus move talk over each other), other
   browsers, and a real device.
+
+  To check with VoiceOver (Safari, macOS; Cmd+F5 starts it): sign up on a test
+  account, answer "I don't own a plant yet" in the quiz, finish the first lesson,
+  and choose "Try the room". Then (1) search "snake" and listen for "N plants
+  found"; (2) pick one and listen for the heading; (3) press "Mark done" and
+  listen for the new state ("Sprouting") and where focus lands; (4) finish all
+  three steps and listen for "Ready". Write down anything that is silent, repeated
+  or cut off.
 
 For sessions: if a participant who uses a keyboard or screen reader still gets
 lost in the readiness panel, note it, and don't count it as the

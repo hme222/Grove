@@ -151,6 +151,8 @@ describe('getting ready', () => {
     });
     await mount({ readiness });
     expect(q('readiness-ready').textContent).toContain('A Snake Plant usually likes water about every 14 days.');
+    // The number is a curated default with no recorded source, so it must not read as verified advice.
+    expect(q('readiness-ready').textContent).toContain('rough starting point, not a schedule');
     expect(q('readiness-ready').textContent).toContain('Ready to meet a real one?');
     await click(q('readiness-add-plant'));
     expect(mockNavigate).toHaveBeenCalledWith('/add-plant');
