@@ -132,9 +132,37 @@ moisture model, no reminders and no care actions. It moves through seed,
 sprouting and ready, and at ready Pip asks "Ready to meet a real one?". The
 component exists in `grove-frontend/src/nook/ReadinessPanel.jsx`.
 
-**Unconfirmed:** whether the quiz, lesson, nook offer and readiness plant are
-reachable end to end in the build participants will use. Check before
-scheduling; if they are not, stop and say so rather than testing a mock.
+### Build check (Nov 30, 2026, code read plus tests; no live session)
+
+The path exists in the code: onboarding, then the quiz (answer "I don't own a
+plant yet", which maps to the `seedling` track in `grove-backend/tracks.py`),
+then a lesson, then the nook offer after the first finished lesson
+(`shouldShowNookOffer`), then `/nook` with `ReadinessPanel`, backed by
+`/nook/readiness` endpoints. The nook, quiz and lesson tests pass except one
+lesson test (`LessonPages.test.js`, "a lesson without a soil test ends in mark
+done") that timed out at 5 s in my runs, and which test failed varied between
+runs. That looks like slow test timing, not a logic failure, but I haven't
+confirmed it. I did not click through the path in a running app, so "reachable
+end to end" is still **unconfirmed** until someone does.
+
+Differences from the spec that change how to run Branch B:
+
+- **Steps are self-marked.** The spec ties readiness steps to lessons. In the
+  build each step is a "Mark done" button, so a participant can tick a step
+  without doing anything. Treat step completion as a prompt for conversation,
+  not as evidence of learning.
+- **The soil-mix step is on screen** ("Choose a soil mix", with "Mark done").
+  I can't hide it without a code change. Don't direct participants to it; if
+  one taps it, note what they expect it to do. It shows no lesson content, so
+  nothing unreviewed is presented as advice.
+- **The ready state states a watering interval** ("usually likes water about
+  every N days"). It falls back to 7 when a species has no
+  `default_watering_days`. I haven't verified a source for those values. Per
+  the repo rule, don't present it as verified plant-care advice: ask
+  participants what they make of it, and log the species used.
+- **The nook must be accepted first.** The readiness plant lives on `/nook`,
+  so a participant who declines the offer never sees it. That is a finding for
+  Task 6, not a setup error.
 
 ### Screener (Branch B)
 
@@ -173,11 +201,11 @@ is trusted, so no Branch B result counts toward Branch A's thresholds.
 2. One track lesson, ending on its "your turn" action
 3. The nook offer (after a first finished lesson, per the spec)
 4. Pick a species and the readiness plant
-5. One readiness step, then the ready state: "Ready to meet a real one?"
+5. Any readiness step, then the ready state: "Ready to meet a real one?"
 
-Leave out the **Choose a soil mix** step. The spec says its Chunky Aroid Mix
-content was not reviewed, and plant-care content must not be presented as
-verified without a recorded source. In scope for this branch only: the nook and
+Do not direct participants to the **Choose a soil mix** step. The spec says its
+Chunky Aroid Mix content was not reviewed, and plant-care content must not be
+presented as verified without a recorded source (see the build check above). In scope for this branch only: the nook and
 readiness plant. Still out of scope: community, swaps, badges, bouquets.
 
 ### Tasks (Branch B)
