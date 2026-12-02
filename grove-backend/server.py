@@ -18,9 +18,12 @@ load_dotenv(ROOT_DIR / '.env')
 
 from auth import (
     hash_password, verify_password, create_access_token, create_refresh_token,
-    decode_access_token, decode_refresh_token, get_current_user, get_optional_user
+    decode_access_token, decode_refresh_token, get_current_user, get_optional_user,
+    create_file_token, decode_file_token
 )
-from storage import init_storage, put_object, get_object, generate_storage_path
+import rate_limit
+import auth as auth_module
+from storage import init_storage, put_object, get_object, generate_storage_path, owns_path
 from room_light import light_fit, normalize_light
 from species_lookup import lookup as species_lookup_value, name_index as species_name_index, search_query as species_search_query
 from ai_service import (
@@ -526,7 +529,7 @@ class LoginInput(BaseModel):
 class RefreshInput(BaseModel):
     refresh_token: str
 
-@api_router.post("/auth/register")
+@api_router.post("/auth/register", dependencies=[Depends(rate_limit.by_ip("register", rate_limit.REGISTER_IP))])
 async def register(input: RegisterInput):
     return await _register_account(input)
 
@@ -540,13 +543,35 @@ async def _unused_username(email: str) -> str:
     return name
 
 
+def _normalize_email(value) -> str:
+    """Addresses are compared without regard to case or stray spaces, and stored in lowercase."""
+    return str(value).strip().lower()
+
+
+async def _find_user_by_email(typed) -> Optional[dict]:
+    """The account for an address typed in any case. New accounts are stored in lowercase; an older one that was
+    stored with capitals is found by the way it was typed."""
+    typed = str(typed).strip()
+    user = await db.users.find_one({"email": typed.lower()})
+    if not user and typed != typed.lower():
+        user = await db.users.find_one({"email": typed})
+    return user
+
+
+# A password check against this takes as long as a real one, so an unknown email can't be told apart by speed.
+_DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
+
+
 async def _register_account(input: RegisterInput, sso_provider: Optional[str] = None):
+    typed_email = input.email.strip()
+    input.email = _normalize_email(input.email)
     if not input.username:
         input.username = await _unused_username(input.email)
         input.display_name = input.display_name or auth_flow.display_name_from_email(input.email) or input.username
-    existing = await db.users.find_one({"$or": [{"email": input.email}, {"username": input.username}]})
+    same_email = [{"email": input.email}] + ([{"email": typed_email}] if typed_email != input.email else [])
+    existing = await db.users.find_one({"$or": same_email + [{"username": input.username}]})
     if existing:
-        if existing.get('email') == input.email:
+        if existing.get('email') in (input.email, typed_email):
             raise HTTPException(status_code=400, detail="Email already registered")
         raise HTTPException(status_code=400, detail="Username already taken")
     user_id = str(uuid.uuid4())
@@ -595,24 +620,36 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
     user_safe = {k: v for k, v in user.items() if k != 'password_hash' and k != '_id'}
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
-@api_router.post("/auth/login")
+@api_router.post("/auth/login", dependencies=[Depends(rate_limit.by_ip("login", rate_limit.LOGIN_IP))])
 async def login(input: LoginInput):
-    user = await db.users.find_one({"email": input.email})
-    if not user or not verify_password(input.password, user['password_hash']):
+    # Counted per email as well as per address, so one account can't be guessed at from many addresses.
+    rate_limit.check(f"login:email:{input.email.strip().lower()}", rate_limit.LOGIN_EMAIL)
+    user = await _find_user_by_email(input.email)
+    has_password = bool(user and user.get('password_hash'))
+    password_ok = verify_password(input.password, user['password_hash'] if has_password else _DUMMY_PASSWORD_HASH)
+    if not has_password or not password_ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    lowercase = user['email'].lower()
+    if user['email'] != lowercase and not await db.users.find_one({"email": lowercase}):
+        # An older account stored with capitals is tidied the first time it signs in.
+        await db.users.update_one({"id": user['id']}, {"$set": {"email": lowercase}})
+        user['email'] = lowercase
     access_token = create_access_token(user['id'], user['email'])
-    refresh_token = create_refresh_token(user['id'])
+    refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
-@api_router.post("/auth/refresh")
+@api_router.post("/auth/refresh", dependencies=[Depends(rate_limit.by_ip("refresh", rate_limit.REFRESH_IP))])
 async def refresh_token(input: RefreshInput):
     payload = decode_refresh_token(input.refresh_token)
     user = await db.users.find_one({"id": payload['user_id']})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # A password reset raises token_version, so a session that was open before it can't be refreshed.
+    if payload.get('tv', 0) != user.get('token_version', 0):
+        raise HTTPException(status_code=401, detail="Session ended. Please sign in again.")
     access_token = create_access_token(user['id'], user['email'])
-    new_refresh = create_refresh_token(user['id'])
+    new_refresh = create_refresh_token(user['id'], user.get('token_version', 0))
     return {"access_token": access_token, "refresh_token": new_refresh}
 
 # Testing bypass endpoint
@@ -622,7 +659,8 @@ async def test_login():
 
     Off unless ENABLE_TEST_LOGIN=1 is set in the server's environment (never set it on a deployed server):
     without the flag the route does not exist, so nobody can get a session without credentials."""
-    if os.environ.get("ENABLE_TEST_LOGIN", "").strip() != "1":
+    if os.environ.get("ENABLE_TEST_LOGIN", "").strip() != "1" or os.environ.get("APP_ENV", "").strip().lower() == "production":
+        # Even with the flag set by mistake, a production server never offers a sign-in without credentials.
         raise HTTPException(status_code=404, detail="Not found")
     test_email = "test@grove.app"
     user = await db.users.find_one({"email": test_email})
@@ -654,7 +692,7 @@ async def test_login():
             "swap_unlocked": False, "updated_at": datetime.now(timezone.utc).isoformat()
         })
     access_token = create_access_token(user['id'], user['email'])
-    refresh_token = create_refresh_token(user['id'])
+    refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
@@ -712,13 +750,13 @@ class ResetPasswordBody(BaseModel):
     password: str = Field(min_length=8, max_length=limits.MAX_PASSWORD)
 
 
-@api_router.post("/auth/password/forgot")
+@api_router.post("/auth/password/forgot", dependencies=[Depends(rate_limit.by_ip("forgot", rate_limit.FORGOT_IP))])
 async def forgot_password(body: ForgotPasswordBody):
     """Ask for a reset link. The answer is the same whether or not the address has an account, so this can't
     be used to find out who has one. A repeat within a minute is quietly skipped."""
     answer = {"sent": True}
-    email = body.email.strip()
-    user = await db.users.find_one({"email": email}) if limits.looks_like_email(email) else None
+    email = _normalize_email(body.email)
+    user = await _find_user_by_email(email) if limits.looks_like_email(email) else None
     if not user or not user.get("password_hash"):
         return answer
     if auth_flow.seconds_until_resend(user.get("password_reset_sent_at")):
@@ -737,7 +775,7 @@ async def forgot_password(body: ForgotPasswordBody):
     return answer
 
 
-@api_router.post("/auth/password/reset")
+@api_router.post("/auth/password/reset", dependencies=[Depends(rate_limit.by_ip("reset", rate_limit.RESET_IP))])
 async def reset_password(body: ResetPasswordBody):
     """Open from the link in the email. Needs no sign-in. A link works once."""
     invalid = HTTPException(status_code=400, detail="This link has expired or was already used. Ask for a new one.")
@@ -749,7 +787,11 @@ async def reset_password(body: ResetPasswordBody):
         raise invalid
     now = datetime.now(timezone.utc).isoformat()
     await db.password_reset_tokens.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now}})
-    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(body.password), "updated_at": now}})
+    # Raising token_version ends every session that was open before the reset.
+    await db.users.update_one({"id": user["id"]}, {"$set": {
+        "password_hash": hash_password(body.password), "updated_at": now,
+        "token_version": int(user.get("token_version") or 0) + 1,
+    }})
     return {"reset": True}
 
 
@@ -780,14 +822,21 @@ async def confirm_email(body: EmailConfirmBody):
 
 class EmailChangeBody(BaseModel):
     email: EmailStr
+    current_password: Optional[str] = None
 
 
 @api_router.post("/auth/email/change")
 async def change_email(body: EmailChangeBody, current_user: dict = Depends(get_current_user)):
     """"Use a different email": swap the address and send a new link."""
     _require_verification_on()
-    email = str(body.email)
-    other = await db.users.find_one({"email": email})
+    email = _normalize_email(body.email)
+    current = await db.users.find_one({"id": current_user['user_id']})
+    # Moving a confirmed address is how an account gets taken over, so it takes the password. The first-run
+    # "use a different email" step is before the address is confirmed and stays as it was.
+    if current and current.get("email_confirmed") and current.get("password_hash"):
+        if not body.current_password or not verify_password(body.current_password, current["password_hash"]):
+            raise HTTPException(status_code=403, detail="Enter your current password to change your email.")
+    other = await _find_user_by_email(email)
     if other and other.get("id") != current_user['user_id']:
         raise HTTPException(status_code=400, detail="That email is already registered")
     now = datetime.now(timezone.utc).isoformat()
@@ -824,7 +873,7 @@ async def sso_sign_in(provider: str, body: SSOBody):
     user = await db.users.find_one({identity_key: claims["sub"]})
     if not user and claims["email"] and claims["email_verified"]:
         # Same person, same verified address: sign them in to the account they already have.
-        user = await db.users.find_one({"email": claims["email"]})
+        user = await _find_user_by_email(claims["email"])
         if user:
             await db.users.update_one({"id": user["id"]}, {"$set": {identity_key: claims["sub"]}})
     is_new = False
@@ -841,7 +890,7 @@ async def sso_sign_in(provider: str, body: SSOBody):
         user = await db.users.find_one({"id": created["user"]["id"]})
         is_new = True
     access_token = create_access_token(user['id'], user['email'])
-    refresh_token = create_refresh_token(user['id'])
+    refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token, "is_new": is_new}
 
@@ -1867,6 +1916,7 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
 
 @api_router.post("/users/me/generate-personality")
 async def gen_personality(current_user: dict = Depends(get_current_user)):
+    await _ai_guard(current_user)
     stats = await get_user_stats(current_user['user_id'])
     top_species_pipeline = [
         {"$match": {"user_id": current_user['user_id'], "is_archived": {"$ne": True}}},
@@ -1877,6 +1927,7 @@ async def gen_personality(current_user: dict = Depends(get_current_user)):
     stats['top_species'] = ', '.join([s['_id'] for s in top_species]) if top_species else 'various'
     stats['watering_consistency'] = 75
     result = await generate_plant_personality(stats)
+    await entitlements.record_call(db, current_user['user_id'], "personality")
     await db.users.update_one(
         {"id": current_user['user_id']},
         {"$set": {"personality_title": result.get('title', ''),
@@ -2139,6 +2190,7 @@ async def undo_water_round(round_id: str, current_user: dict = Depends(get_curre
 
 @api_router.post("/plants")
 async def create_plant(input: PlantCreate, current_user: dict = Depends(get_current_user)):
+    input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     # Check tier limits
     user = await db.users.find_one({"id": current_user['user_id']})
     if user and user.get('tier', 'free') == 'free':
@@ -2299,6 +2351,7 @@ async def ai_schedule(plant_id: str, current_user: dict = Depends(get_current_us
     plant = await db.plants.find_one({"id": plant_id, "user_id": current_user['user_id']})
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
+    await _ai_guard(current_user)
     user = await db.users.find_one({"id": current_user['user_id']})
     location = user.get('location', 'Unknown') if user else 'Unknown'
     try:
@@ -2313,6 +2366,7 @@ async def ai_schedule(plant_id: str, current_user: dict = Depends(get_current_us
             plant.get('grow_medium', 'soil'), location, (user or {}).get('hemisphere'),
             default_days=(guide or {}).get('default_watering_days'), indoors=indoors,
         )
+        await entitlements.record_call(db, current_user['user_id'], "ai_schedule")
         await db.plants.update_one(
             {"id": plant_id},
             {"$set": {
@@ -2327,7 +2381,7 @@ async def ai_schedule(plant_id: str, current_user: dict = Depends(get_current_us
         return result
     except Exception as e:
         logger.error(f"AI schedule error: {e}")
-        raise HTTPException(status_code=500, detail=f"AI scheduling failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="We couldn't make a schedule just now. Please try again.")
 
 @api_router.get("/plants/{plant_id}/timeline")
 async def get_plant_timeline(plant_id: str, current_user: dict = Depends(get_current_user)):
@@ -2351,6 +2405,7 @@ async def gen_biography(plant_id: str, current_user: dict = Depends(get_current_
     plant = await db.plants.find_one({"id": plant_id, "user_id": current_user['user_id']})
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
+    await _ai_guard(current_user)
     care_count = await db.care_logs.count_documents({"plant_id": plant_id})
     plant_data = {
         "common_name": plant.get('common_name'), "nickname": plant.get('nickname'),
@@ -2359,10 +2414,12 @@ async def gen_biography(plant_id: str, current_user: dict = Depends(get_current_
     }
     try:
         biography = await generate_plant_biography(plant_data)
+        await entitlements.record_call(db, current_user['user_id'], "biography")
         await db.plants.update_one({"id": plant_id}, {"$set": {"biography": biography}})
         return {"biography": biography, "cached": False}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Plant biography failed: {e}")
+        raise HTTPException(status_code=500, detail="We couldn't write that just now. Please try again.")
 
 # ============ CARE LOG ROUTES ============
 
@@ -2558,11 +2615,15 @@ async def get_due_today(current_user: dict = Depends(get_current_user)):
 
 # ============ FILE UPLOAD ============
 
-@api_router.post("/upload")
-async def upload_file(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
-    ext = file.filename.split(".")[-1] if "." in file.filename else "png"
-    allowed = {'jpg', 'jpeg', 'png', 'webp', 'gif'}
-    if ext.lower() not in allowed:
+ALLOWED_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp', 'gif'}
+
+
+async def _read_validated_image(file: UploadFile):
+    """Read an uploaded photo and refuse anything that isn't one: a file type that isn't an image, an empty file,
+    one over the size limit, or bytes that aren't really a JPEG, PNG, WebP or GIF. Returns (data, extension, the type
+    found in the bytes). The client's own file name and content type are never trusted."""
+    ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "png"
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"File type .{ext} not allowed")
     data = await file.read()
     if not data:
@@ -2572,7 +2633,13 @@ async def upload_file(file: UploadFile = File(...), current_user: dict = Depends
     sniffed = limits.sniff_image_type(data)
     if not sniffed:
         raise HTTPException(status_code=400, detail="That file isn't a supported image (JPEG, PNG, WebP or GIF)")
-    path = generate_storage_path(current_user['user_id'], ext.lower())
+    return data, ext, sniffed
+
+
+@api_router.post("/upload")
+async def upload_file(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    data, ext, sniffed = await _read_validated_image(file)
+    path = generate_storage_path(current_user['user_id'], ext)
     try:
         result = put_object(path, data, sniffed)
         file_doc = {
@@ -2586,15 +2653,39 @@ async def upload_file(file: UploadFile = File(...), current_user: dict = Depends
         return {"path": result["path"], "id": file_doc["id"], "size": result["size"]}
     except Exception as e:
         logger.error(f"Upload failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Upload failed. Please try again.")
+
+SERVED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}
+
+
+@api_router.get("/auth/file-token")
+async def file_token(current_user: dict = Depends(get_current_user)):
+    """A short-lived token for photo links (?ft=), which can read files and nothing else."""
+    return {"token": create_file_token(current_user['user_id']), "expires_in": auth_module.FILE_TOKEN_EXPIRE_MINUTES * 60}
+
 
 @api_router.get("/files/{path:path}")
-async def download_file(path: str, auth: Optional[str] = None, current_user: dict = Depends(get_optional_user)):
+async def download_file(path: str, ft: Optional[str] = None, current_user: dict = Depends(get_optional_user)):
+    # Files are private to people who are signed in: by the Authorization header, or by a file token in the link
+    # (an <img> can't send a header). The one open case is a bouquet photo, because the shared bouquet page
+    # (/bouquet/:slug) shows it to visitors who have no account.
+    signed_in = bool(current_user)
+    if not signed_in and ft:
+        try:
+            holder = decode_file_token(ft)
+            signed_in = bool(await db.users.find_one({"id": holder['user_id']}))
+        except HTTPException:
+            signed_in = False
+    if not signed_in and not await db.bouquets.find_one({"photo_url": path}):
+        raise HTTPException(status_code=401, detail="Not authenticated")
     try:
         data, content_type = get_object(path)
-        return Response(content=data, media_type=content_type)
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=404, detail="File not found")
+    # Only real image types are served as themselves; anything else downloads as plain bytes, never as a page.
+    if content_type not in SERVED_IMAGE_TYPES:
+        content_type = 'application/octet-stream'
+    return Response(content=data, media_type=content_type, headers={"X-Content-Type-Options": "nosniff"})
 
 class ValidatePhotoInput(BaseModel):
     path: str  # storage path returned by /api/upload
@@ -2634,6 +2725,8 @@ async def validate_plant_photo(input: ValidatePhotoInput, current_user: dict = D
     """Run a Claude-vision quality check on a plant photo. Caches result per
     (user_id + photo hash) so the same photo is never validated twice."""
     import hashlib
+    if not owns_path(input.path, current_user['user_id']):
+        raise HTTPException(status_code=403, detail="That photo isn't yours")
     # Fetch the uploaded photo from storage
     try:
         data, content_type = get_object(input.path)
@@ -2659,10 +2752,12 @@ async def validate_plant_photo(input: ValidatePhotoInput, current_user: dict = D
         }
 
     # Call Claude vision
+    await _ai_guard(current_user)
     import base64 as _b64
     img_b64 = _b64.b64encode(data).decode('utf-8')
     try:
         response = await call_claude_vision(PHOTO_VALIDATION_SYSTEM, PHOTO_VALIDATION_PROMPT, img_b64)
+        await entitlements.record_call(db, current_user['user_id'], "validate_photo")
         parsed = parse_json_response(response)
     except Exception as e:
         logger.exception("Photo validation error")
@@ -2730,17 +2825,33 @@ def _strip_b64_prefix(s: str) -> str:
     return s
 
 
-async def _resolve_image_b64(payload: IdentifyPlantInput) -> str:
-    """Return base64 (no prefix) for the photo. Prefers stored path."""
+async def _resolve_image_b64(payload: IdentifyPlantInput, user_id: str) -> str:
+    """Return base64 (no prefix) for the photo. Prefers stored path, which must be the caller's own file.
+    A pasted base64 photo has to be a real image under the upload size limit, like any other upload."""
     import base64 as _b64
+    import binascii
     if payload.path:
+        if not owns_path(payload.path, user_id):
+            raise HTTPException(status_code=403, detail="That photo isn't yours")
         try:
             data, _ = get_object(payload.path)
         except Exception:
             raise HTTPException(status_code=404, detail="Photo not found at that path")
         return _b64.b64encode(data).decode('utf-8')
     if payload.image_base64:
-        return _strip_b64_prefix(payload.image_base64)
+        stripped = _strip_b64_prefix(payload.image_base64)
+        # Check the length before decoding so a huge string is never turned into bytes.
+        if len(stripped) > (limits.MAX_UPLOAD_BYTES * 4) // 3 + 8:
+            raise HTTPException(status_code=400, detail="File too large (max 10MB)")
+        try:
+            data = _b64.b64decode(stripped, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=400, detail="That photo couldn't be read")
+        if len(data) > limits.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail="File too large (max 10MB)")
+        if not limits.sniff_image_type(data):
+            raise HTTPException(status_code=400, detail="That file isn't a supported image (JPEG, PNG, WebP or GIF)")
+        return stripped
     raise HTTPException(status_code=400, detail="Provide either `path` or `image_base64`.")
 
 
@@ -2814,7 +2925,7 @@ async def diagnose_photo(body: DiagnosePhotoInput, current_user: dict = Depends(
     await _ai_guard(current_user, needs_pro=entitlements.diagnosis_requires_pro())
     if body.soil_answer == "not_checked":
         return {"needsSoilCheck": True, "message": "Check the soil first: push a finger in two knuckles deep, then tell us how it feels."}
-    img_b64 = await _resolve_image_b64(body)
+    img_b64 = await _resolve_image_b64(body, current_user['user_id'])
     try:
         response = await call_claude_vision(
             photo_diagnosis.DIAGNOSIS_SYSTEM, photo_diagnosis.build_prompt(body.soil_answer), img_b64)
@@ -2865,7 +2976,7 @@ IDENTIFY_SAFETY_MIN_CONFIDENCE = 0.7
 @api_router.post("/plants/identify")
 async def identify_plant(input: IdentifyPlantInput, current_user: dict = Depends(get_current_user)):
     pro = await _ai_guard(current_user, uses_free_id=True)
-    img_b64 = await _resolve_image_b64(input)
+    img_b64 = await _resolve_image_b64(input, current_user['user_id'])
     # Default response shape — used both for AI-fail and low-confidence paths
     fallback = {
         "identified": False,
@@ -2997,7 +3108,7 @@ def _safe_box(box: dict) -> Optional[dict]:
 async def scan_room(input: IdentifyPlantInput, current_user: dict = Depends(get_current_user)):
     """Scan a room photo and identify every visible plant using Claude vision."""
     await _ai_guard(current_user)
-    img_b64 = await _resolve_image_b64(input)
+    img_b64 = await _resolve_image_b64(input, current_user['user_id'])
     fallback = {"plantsFound": 0, "roomDescription": "", "plants": []}
     try:
         response = await call_claude_vision(ROOM_SCAN_SYSTEM, ROOM_SCAN_PROMPT, img_b64)
@@ -3058,6 +3169,8 @@ class BatchPlantsInput(BaseModel):
 async def batch_create_plants(input: BatchPlantsInput, current_user: dict = Depends(get_current_user)):
     if not input.plants:
         raise HTTPException(status_code=400, detail="No plants supplied")
+    for item in input.plants:
+        item.photo_url = _own_photo(item.photo_url, current_user['user_id'])
 
     user = await db.users.find_one({"id": current_user['user_id']})
     is_free = (user or {}).get('tier', 'free') == 'free'
@@ -3126,7 +3239,7 @@ async def batch_create_plants(input: BatchPlantsInput, current_user: dict = Depe
             created.append(serialize_doc({k: v for k, v in plant.items() if k != '_id'}))
         except Exception as e:
             logger.exception("batch_create_plants per-item failure")
-            failed.append({"common_name": item.common_name, "error": str(e)[:200]})
+            failed.append({"common_name": item.common_name, "error": "Couldn't add this plant."})
 
     if created:
         await check_and_award_badges(current_user['user_id'])
@@ -3139,11 +3252,10 @@ async def upload_plant_photo(plant_id: str, file: UploadFile = File(...), curren
     plant = await db.plants.find_one({"id": plant_id, "user_id": current_user['user_id']})
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
-    ext = file.filename.split(".")[-1] if "." in file.filename else "png"
-    data = await file.read()
-    path = generate_storage_path(current_user['user_id'], ext.lower())
+    data, ext, sniffed = await _read_validated_image(file)
+    path = generate_storage_path(current_user['user_id'], ext)
     try:
-        result = put_object(path, data, file.content_type or "image/png")
+        result = put_object(path, data, sniffed)
         now_iso = datetime.now(timezone.utc).isoformat()
         # Phase 14A.2 — also append to the plant's photo gallery (cap 10). The
         # gallery is the source of truth for the photo-driven growth timeline
@@ -3186,7 +3298,8 @@ async def upload_plant_photo(plant_id: str, file: UploadFile = File(...), curren
         await check_and_award_badges(current_user['user_id'])
         return {"path": result["path"], "size": result["size"], "photo_id": photo_entry["id"]}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+        logger.error(f"Plant cover photo upload failed: {e}")
+        raise HTTPException(status_code=500, detail="Upload failed. Please try again.")
 
 # Phase 14A.2 — Multi-photo gallery endpoints. Up to 10 photos per plant, each
 # with a `taken_at` timestamp that feeds the photo-driven growth timeline.
@@ -3227,13 +3340,13 @@ async def add_plant_photo(
             status_code=400,
             detail=f"Photo limit reached ({PLANT_PHOTO_CAP}). Delete a photo to add a new one.",
         )
-    ext = file.filename.split(".")[-1] if file.filename and "." in file.filename else "png"
-    data = await file.read()
-    path = generate_storage_path(current_user['user_id'], ext.lower())
+    data, ext, sniffed = await _read_validated_image(file)
+    path = generate_storage_path(current_user['user_id'], ext)
     try:
-        result = put_object(path, data, file.content_type or "image/png")
+        result = put_object(path, data, sniffed)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+        logger.error(f"Plant photo upload failed: {e}")
+        raise HTTPException(status_code=500, detail="Upload failed. Please try again.")
     now_iso = datetime.now(timezone.utc).isoformat()
     # Validate taken_at (ISO8601). If invalid or missing, default to now.
     taken_iso = now_iso
@@ -3263,7 +3376,7 @@ async def add_plant_photo(
     await db.plants.update_one({"id": plant_id}, {"$set": update})
     await db.files.insert_one({
         "id": str(uuid.uuid4()), "storage_path": result["path"],
-        "original_filename": file.filename, "content_type": file.content_type,
+        "original_filename": file.filename, "content_type": sniffed,
         "size": result["size"], "user_id": current_user['user_id'],
         "plant_id": plant_id, "is_deleted": False,
         "created_at": now_iso,
@@ -3578,7 +3691,7 @@ Return ONLY valid JSON array: [{ "common_name": "...", "latin_name": "...", "est
         return {"flowers": flowers_data, "vase_life_expected": min_vase_life if min_vase_life < 999 else None}
     except Exception as e:
         logger.error(f"Bouquet identification failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Identification failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="We couldn't identify those flowers just now. Please try again.")
 
 @api_router.post("/bouquets/{bouquet_id}/identify-text")
 async def identify_bouquet_text(bouquet_id: str, current_user: dict = Depends(get_current_user)):
@@ -3587,6 +3700,7 @@ async def identify_bouquet_text(bouquet_id: str, current_user: dict = Depends(ge
     if not bouquet:
         raise HTTPException(status_code=404, detail="Bouquet not found")
     description = bouquet.get('notes', '') or bouquet.get('name', 'mixed bouquet')
+    await _ai_guard(current_user)
     try:
         system = "You are a professional florist. Always respond with valid JSON only."
         prompt = f"""Based on this bouquet description: "{description}"
@@ -3594,6 +3708,7 @@ Suggest likely flowers that would be in this arrangement. For each, return:
 common_name, latin_name, estimated_stem_count, vase_life_days, care_instructions (2 sentences), ai_confidence (0.0-1.0).
 Return ONLY valid JSON array: [{{ "common_name": "...", "latin_name": "...", "estimated_stem_count": 3, "vase_life_days": 7, "care_instructions": "...", "ai_confidence": 0.5 }}]"""
         response = await call_claude(system, prompt)
+        await entitlements.record_call(db, current_user['user_id'], "bouquet_identify")
         flowers_data = parse_json_response(response)
         if isinstance(flowers_data, dict) and 'flowers' in flowers_data:
             flowers_data = flowers_data['flowers']
@@ -3623,7 +3738,7 @@ Return ONLY valid JSON array: [{{ "common_name": "...", "latin_name": "...", "es
         return {"flowers": flowers_data, "vase_life_expected": min_vase_life if min_vase_life < 999 else None}
     except Exception as e:
         logger.error(f"Text identification failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Identification failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="We couldn't identify those flowers just now. Please try again.")
 
 @api_router.get("/bouquets/{bouquet_id}/care-plan")
 async def get_bouquet_care_plan(bouquet_id: str, current_user: dict = Depends(get_current_user)):
@@ -3636,6 +3751,7 @@ async def get_bouquet_care_plan(bouquet_id: str, current_user: dict = Depends(ge
     # Check cache
     if bouquet.get('care_plan'):
         return bouquet['care_plan']
+    await _ai_guard(current_user)
     try:
         flower_info = ", ".join([f"{f.get('common_name', '')} (vase life {f.get('vase_life_days', 7)}d)" for f in flowers])
         system = "You are a professional florist providing care advice. Always respond with valid JSON only."
@@ -3644,6 +3760,7 @@ Received on: {bouquet.get('received_date', 'today')}.
 Base timeline on the shortest-lived flower.
 Return ONLY valid JSON: {{ "vase_life_days": N, "immediate_steps": ["..."], "daily_steps": ["..."], "day_specific": [{{ "day": N, "action": "..." }}], "preserve_note": "..." }}"""
         response = await call_claude(system, prompt)
+        await entitlements.record_call(db, current_user['user_id'], "bouquet_care_plan")
         care_plan = parse_json_response(response)
         await db.bouquets.update_one(
             {"id": bouquet_id},
@@ -3652,7 +3769,7 @@ Return ONLY valid JSON: {{ "vase_life_days": N, "immediate_steps": ["..."], "dai
         return care_plan
     except Exception as e:
         logger.error(f"Care plan generation failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Care plan failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="We couldn't make a care plan just now. Please try again.")
 
 class BouquetCareLogCreate(BaseModel):
     action: str  # water_change | stem_recut | remove_flower | photo | note
@@ -3676,18 +3793,18 @@ async def upload_bouquet_photo(bouquet_id: str, file: UploadFile = File(...), cu
     bouquet = await db.bouquets.find_one({"id": bouquet_id, "user_id": current_user['user_id']})
     if not bouquet:
         raise HTTPException(status_code=404, detail="Bouquet not found")
-    ext = file.filename.split(".")[-1] if "." in file.filename else "png"
-    data = await file.read()
-    path = generate_storage_path(current_user['user_id'], ext.lower())
+    data, ext, sniffed = await _read_validated_image(file)
+    path = generate_storage_path(current_user['user_id'], ext)
     try:
-        result = put_object(path, data, file.content_type or "image/png")
+        result = put_object(path, data, sniffed)
         await db.bouquets.update_one(
             {"id": bouquet_id},
             {"$set": {"photo_url": result["path"], "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
         return {"path": result["path"], "size": result["size"]}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+        logger.error(f"Bouquet photo upload failed: {e}")
+        raise HTTPException(status_code=500, detail="Upload failed. Please try again.")
 
 # Public bouquet page (no auth)
 @api_router.get("/bouquets/public/{slug}")
@@ -3738,6 +3855,43 @@ class PostCreate(BaseModel):
 class CommentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
     photo_url: Optional[str] = None
+
+def _own_photo(value: Optional[str], user_id: str) -> str:
+    """A photo attached to a plant, post, comment, message or portfolio item has to be one the person uploaded.
+    Anything else (another person's file, a web address, a script) is refused rather than stored."""
+    value = (value or "").strip()
+    if value and not owns_path(value, user_id):
+        raise HTTPException(status_code=403, detail="That photo isn't yours to attach.")
+    return value
+
+
+async def _grove_readable_or_404(grove_id: str, viewer_id: str) -> dict:
+    """A public grove can be read by anyone signed in; a private one only by its members. A private grove that
+    isn't yours is reported as not found, so its existence isn't confirmed either."""
+    grove = await db.groves.find_one({"id": grove_id})
+    if not grove:
+        raise HTTPException(status_code=404, detail="Grove not found")
+    if grove.get('is_private') and not await db.grove_members.find_one({"grove_id": grove_id, "user_id": viewer_id}):
+        raise HTTPException(status_code=404, detail="Grove not found")
+    return grove
+
+
+async def _post_visible_or_404(post_id: str, viewer_id: str) -> dict:
+    """A post is for its author and for people who share a grove with the author, which is the same rule the feed
+    uses. Anyone else is told it doesn't exist."""
+    post = await db.posts.find_one({"id": post_id})
+    if post and post['user_id'] != viewer_id:
+        mine = await db.grove_members.find({"user_id": viewer_id}).to_list(200)
+        grove_ids = [m['grove_id'] for m in mine]
+        shared = bool(grove_ids) and await db.grove_members.find_one(
+            {"user_id": post['user_id'], "grove_id": {"$in": grove_ids}}
+        )
+        if not shared:
+            post = None
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return post
+
 
 @api_router.get("/feed")
 async def get_feed(current_user: dict = Depends(get_current_user), page: int = Query(1, ge=1, le=10000), limit: int = Query(20, ge=1, le=limits.MAX_FEED_PAGE_SIZE)):
@@ -3805,6 +3959,7 @@ async def get_feed(current_user: dict = Depends(get_current_user), page: int = Q
 @api_router.post("/posts")
 async def create_post(input: PostCreate, current_user: dict = Depends(get_current_user)):
     await require_can_take_part(current_user['user_id'])
+    input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     now = datetime.now(timezone.utc)
     if input.plant_id and not await db.plants.find_one({"id": input.plant_id, "user_id": current_user['user_id']}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=404, detail="Plant not found")
@@ -3832,9 +3987,7 @@ async def create_post(input: PostCreate, current_user: dict = Depends(get_curren
 
 @api_router.get("/posts/{post_id}")
 async def get_post(post_id: str, current_user: dict = Depends(get_current_user)):
-    post = await db.posts.find_one({"id": post_id})
-    if not post:
-        raise HTTPException(status_code=404, detail="Post not found")
+    post = await _post_visible_or_404(post_id, current_user['user_id'])
     user = await db.users.find_one({"id": post['user_id']})
     result = serialize_doc(post)
     result['username'] = user.get('username', '') if user else ''
@@ -3851,6 +4004,7 @@ async def delete_post(post_id: str, current_user: dict = Depends(get_current_use
 @api_router.post("/posts/{post_id}/kudos")
 async def add_kudos(post_id: str, current_user: dict = Depends(get_current_user)):
     await require_can_take_part(current_user['user_id'])
+    await _post_visible_or_404(post_id, current_user['user_id'])
     existing = await db.kudos.find_one({"post_id": post_id, "user_id": current_user['user_id']})
     if existing:
         raise HTTPException(status_code=400, detail="Already gave kudos")
@@ -3883,6 +4037,7 @@ class ReactionInput(BaseModel):
 
 @api_router.get("/posts/{post_id}/reactions")
 async def get_post_reactions(post_id: str, current_user: dict = Depends(get_current_user)):
+    await _post_visible_or_404(post_id, current_user['user_id'])
     reactions = await db.reactions.find({"post_id": post_id}, {"_id": 0}).to_list(1000)
     counts = {t: 0 for t in REACTION_TYPES}
     user_types = set()
@@ -3899,9 +4054,7 @@ async def add_reaction(post_id: str, input: ReactionInput, current_user: dict = 
     if input.type not in REACTION_TYPES:
         raise HTTPException(status_code=400, detail="Invalid reaction type")
     await require_can_take_part(current_user['user_id'])
-    post = await db.posts.find_one({"id": post_id})
-    if not post:
-        raise HTTPException(status_code=404, detail="Post not found")
+    post = await _post_visible_or_404(post_id, current_user['user_id'])
     existing = await db.reactions.find_one({
         "post_id": post_id, "user_id": current_user['user_id'], "type": input.type
     })
@@ -3991,6 +4144,7 @@ async def remove_wishlist_item(item_id: str, current_user: dict = Depends(get_cu
 
 @api_router.get("/posts/{post_id}/comments")
 async def get_comments(post_id: str, current_user: dict = Depends(get_current_user)):
+    await _post_visible_or_404(post_id, current_user['user_id'])
     comments = await db.comments.find({"post_id": post_id}, {"_id": 0}).sort("created_at", 1).to_list(100)
     enriched = []
     for c in comments:
@@ -4004,9 +4158,8 @@ async def get_comments(post_id: str, current_user: dict = Depends(get_current_us
 @api_router.post("/posts/{post_id}/comments")
 async def create_comment(post_id: str, input: CommentCreate, current_user: dict = Depends(get_current_user)):
     await require_can_take_part(current_user['user_id'])
-    post = await db.posts.find_one({"id": post_id})
-    if not post:
-        raise HTTPException(status_code=404, detail="Post not found")
+    post = await _post_visible_or_404(post_id, current_user['user_id'])
+    input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     comment = {
         "id": str(uuid.uuid4()), "post_id": post_id,
         "user_id": current_user['user_id'], "body": input.body,
@@ -4134,6 +4287,7 @@ async def leave_grove(grove_id: str, current_user: dict = Depends(get_current_us
 
 @api_router.get("/groves/{grove_id}/members")
 async def get_grove_members(grove_id: str, current_user: dict = Depends(get_current_user)):
+    await _grove_readable_or_404(grove_id, current_user['user_id'])
     members = await db.grove_members.find({"grove_id": grove_id}).to_list(100)
     result = []
     for m in members:
@@ -4155,6 +4309,7 @@ async def get_grove_members(grove_id: str, current_user: dict = Depends(get_curr
 
 @api_router.get("/groves/{grove_id}/feed")
 async def get_grove_feed(grove_id: str, current_user: dict = Depends(get_current_user), page: int = 1, limit: int = 20):
+    await _grove_readable_or_404(grove_id, current_user['user_id'])
     members = await db.grove_members.find({"grove_id": grove_id}).to_list(200)
     member_ids = [m['user_id'] for m in members]
     skip = (page - 1) * limit
@@ -4290,13 +4445,7 @@ async def create_grove_message(
             status_code=400,
             detail=f"Message too long ({len(text)} chars; max {MAX_CHAT_BODY_LEN}).",
         )
-    if photo_path:
-        # Soft validation: ensure the path was uploaded by this user (prevents
-        # cross-user path borrowing). The /upload endpoint stores user_id on
-        # files. If the file row is missing we still allow but log.
-        f = await db.files.find_one({"storage_path": photo_path})
-        if f and f.get("user_id") and f["user_id"] != current_user["user_id"]:
-            raise HTTPException(status_code=403, detail="That photo isn't yours to attach.")
+    photo_path = _own_photo(photo_path, current_user["user_id"]) or None
 
     now_iso = datetime.now(timezone.utc).isoformat()
     msg = {
@@ -4775,6 +4924,7 @@ async def create_portfolio_item(input: PortfolioItemCreate, current_user: dict =
     user = await db.users.find_one({"id": current_user['user_id']})
     if user.get('tier') not in ['pro', 'florist_pro']:
         raise HTTPException(status_code=403, detail="Florist Pro tier required")
+    input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     item_id = str(uuid.uuid4())
     item = {
         "id": item_id,
@@ -6059,7 +6209,7 @@ class WaitlistBetaInput(BaseModel):
     beta: bool
 
 
-@api_router.post("/waitlist")
+@api_router.post("/waitlist", dependencies=[Depends(rate_limit.by_ip("waitlist", rate_limit.WAITLIST_IP))])
 async def join_waitlist(input: WaitlistJoinInput):
     email = str(input.email).strip().lower()
     existing = await db.waitlist.find_one({"email": email}, {"_id": 0})

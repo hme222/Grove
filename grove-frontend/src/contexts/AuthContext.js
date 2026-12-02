@@ -1,8 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { authAPI, userAPI } from '../lib/api';
+import { authAPI, userAPI, refreshFileToken, clearFileToken } from '../lib/api';
 
 const AuthContext = createContext(null);
 const USER_CACHE = 'grove_user_cache';
+// Photo links use a short-lived file token; ask for a fresh one before the last runs out (it lasts 30 minutes).
+const FILE_TOKEN_REFRESH_MS = 15 * 60 * 1000;
+
+// Getting a file token must never get in the way of signing in: if it fails, photos just wait for the next try.
+const warmFileToken = () => Promise.resolve().then(() => refreshFileToken()).catch(() => {});
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -19,6 +24,7 @@ export function AuthProvider({ children }) {
       }
       setBootError(false);
       const res = await userAPI.getMe();
+      await warmFileToken(); // so the first photos on screen already have one
       setUser(res.data);
       try { localStorage.setItem(USER_CACHE, JSON.stringify(res.data)); } catch { /* storage can be blocked */ }
     } catch (e) {
@@ -28,6 +34,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('grove_access_token');
         localStorage.removeItem('grove_refresh_token');
         try { localStorage.removeItem(USER_CACHE); } catch { /* ignore */ }
+        clearFileToken();
         setUser(null);
       } else {
         // The server could not be reached (offline, or down). The person is still signed in, so
@@ -45,10 +52,18 @@ export function AuthProvider({ children }) {
     fetchUser();
   }, [fetchUser]);
 
+  const signedIn = Boolean(user);
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    const timer = setInterval(warmFileToken, FILE_TOKEN_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [signedIn]);
+
   const login = async (email, password) => {
     const res = await authAPI.login({ email, password });
     localStorage.setItem('grove_access_token', res.data.access_token);
     localStorage.setItem('grove_refresh_token', res.data.refresh_token);
+    await warmFileToken();
     setUser(res.data.user);
     return res.data;
   };
@@ -57,6 +72,7 @@ export function AuthProvider({ children }) {
     const res = await authAPI.register({ username, email, password, display_name });
     localStorage.setItem('grove_access_token', res.data.access_token);
     localStorage.setItem('grove_refresh_token', res.data.refresh_token);
+    await warmFileToken();
     setUser(res.data.user);
     return res.data;
   };
@@ -65,6 +81,7 @@ export function AuthProvider({ children }) {
   const acceptSession = (data) => {
     localStorage.setItem('grove_access_token', data.access_token);
     localStorage.setItem('grove_refresh_token', data.refresh_token);
+    warmFileToken();
     setUser(data.user);
     return data;
   };
@@ -73,6 +90,7 @@ export function AuthProvider({ children }) {
     try { localStorage.removeItem(USER_CACHE); } catch { /* ignore */ }
     localStorage.removeItem('grove_access_token');
     localStorage.removeItem('grove_refresh_token');
+    clearFileToken();
     setUser(null);
   };
 

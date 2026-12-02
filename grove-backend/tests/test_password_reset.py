@@ -101,3 +101,9 @@ def test_the_new_password_has_to_be_usable(setup):
 
 def test_the_reset_link_points_at_the_reset_page():
     assert auth_flow.reset_link("abc").endswith("/reset-password?token=abc")
+
+
+def test_a_reset_request_finds_the_account_whatever_case_was_typed(setup):
+    db, sent, api = setup
+    api.post("/api/auth/password/forgot", json={"email": " A@B.CO "})
+    assert len(sent) == 1 and sent[0][0] == "a@b.co"

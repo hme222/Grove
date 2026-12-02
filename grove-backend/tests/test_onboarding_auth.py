@@ -485,3 +485,78 @@ def test_the_old_one_screen_quiz_body_still_works(profile):
 def test_a_password_needs_eight_characters(api):
     assert api.post("/api/auth/register", json={"email": "short@x.com", "password": "seven77"}).status_code == 422
     assert api.post("/api/auth/register", json={"email": "ok@x.com", "password": "eight888"}).status_code == 200
+
+
+# ---------------- changing a confirmed address needs the password ----------------
+
+def confirm(verifying, out):
+    verifying.post("/api/auth/email/confirm", json={"token": token_from(verifying.sent[0][1])})
+    sign_in_as(out["user"]["id"])
+
+
+def test_a_confirmed_account_cannot_change_its_email_without_the_password(verifying):
+    out = register(verifying)
+    confirm(verifying, out)
+    res = verifying.post("/api/auth/email/change", json={"email": "thief@new.com"})
+    assert res.status_code == 403
+    assert verifying.db.users.docs[0]["email"] == "maya.r88@gmail.com"
+
+
+def test_a_wrong_password_does_not_change_a_confirmed_email(verifying):
+    out = register(verifying)
+    confirm(verifying, out)
+    res = verifying.post("/api/auth/email/change", json={"email": "thief@new.com", "current_password": "guess1234"})
+    assert res.status_code == 403
+    assert verifying.db.users.docs[0]["email"] == "maya.r88@gmail.com"
+
+
+def test_the_right_password_changes_a_confirmed_email(verifying):
+    out = register(verifying)
+    confirm(verifying, out)
+    res = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "secret12"})
+    assert res.status_code == 200
+    assert verifying.db.users.docs[0]["email"] == "maya@new.com"
+
+
+# ---------------- email addresses are compared without regard to case ----------------
+
+def test_an_email_is_stored_in_lowercase(api):
+    out = register(api, email="Maya.R88@Gmail.com")
+    assert out["user"]["email"] == "maya.r88@gmail.com"
+    assert api.db.users.docs[0]["email"] == "maya.r88@gmail.com"
+
+
+def test_the_same_email_in_another_case_is_not_a_second_account(api):
+    register(api, email="Maya.R88@Gmail.com")
+    res = api.post("/api/auth/register", json={"email": "maya.r88@gmail.com", "password": "secret12"})
+    assert res.status_code == 400
+    assert len(api.db.users.docs) == 1
+
+
+def test_signing_in_does_not_depend_on_the_case_typed(api):
+    register(api, email="maya.r88@gmail.com")
+    for typed in ("MAYA.R88@gmail.com", " Maya.R88@Gmail.com "):
+        assert api.post("/api/auth/login", json={"email": typed, "password": "secret12"}).status_code == 200
+
+
+def test_an_older_account_stored_with_capitals_still_signs_in_and_is_tidied(api):
+    api.db.users.docs.append({"id": "old", "username": "old", "email": "Legacy@X.com", "password_hash": server.hash_password("secret12")})
+    assert api.post("/api/auth/login", json={"email": "Legacy@X.com", "password": "secret12"}).status_code == 200
+    assert api.db.users.docs[0]["email"] == "legacy@x.com"
+    assert api.post("/api/auth/login", json={"email": "legacy@x.com", "password": "secret12"}).status_code == 200
+
+
+def test_an_unknown_email_costs_the_same_password_check_as_a_known_one(api, monkeypatch):
+    calls = []
+    real = server.verify_password
+    monkeypatch.setattr(server, "verify_password", lambda p, h: calls.append(h) or real(p, h))
+    api.post("/api/auth/login", json={"email": "nobody@x.com", "password": "secret12"})
+    assert len(calls) == 1
+
+
+def test_a_changed_email_is_stored_in_lowercase(verifying):
+    out = register(verifying)
+    sign_in_as(out["user"]["id"])
+    res = verifying.post("/api/auth/email/change", json={"email": "New.Address@Example.com"})
+    assert res.status_code == 200
+    assert verifying.db.users.docs[0]["email"] == "new.address@example.com"

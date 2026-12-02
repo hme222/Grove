@@ -154,7 +154,7 @@ def model(monkeypatch, *answers):
 
 
 def identify(client):
-    return client.post("/api/plants/identify", json={"image_base64": "AAAA"})
+    return client.post("/api/plants/identify", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="})
 
 
 def test_a_free_account_gets_three_ids_then_a_clear_refusal_and_no_model_call(make_client, monkeypatch):
@@ -218,15 +218,15 @@ def test_room_scan_shares_the_caps_but_not_the_free_id_allowance(make_client, mo
     monkeypatch.setenv("AI_BURST_PER_MINUTE", "1")
     db, client = make_client({"tier": "free"})
     model(monkeypatch, '{"plants": []}')
-    assert client.post("/api/plants/scan-room", json={"image_base64": "AAAA"}).status_code == 200  # no free-ID rule here
-    res = client.post("/api/plants/scan-room", json={"image_base64": "AAAA"})
+    assert client.post("/api/plants/scan-room", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}).status_code == 200  # no free-ID rule here
+    res = client.post("/api/plants/scan-room", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="})
     assert res.status_code == 429 and res.json()["detail"]["code"] == "fair_use_burst"
 
 
 def test_diagnosis_is_pro_only_and_a_free_account_is_told_what_is_still_free(make_client, monkeypatch):
     db, client = make_client({"tier": "free"}, mode="on")
     calls = model(monkeypatch, "{}")
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "dry"})
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "dry"})
     assert res.status_code == 402 and res.json()["detail"]["code"] == "pro_required"
     assert "symptom checker" in res.json()["detail"]["message"]
     assert calls == []
@@ -234,7 +234,7 @@ def test_diagnosis_is_pro_only_and_a_free_account_is_told_what_is_still_free(mak
 
 def test_the_arm_check_still_comes_first(make_client, monkeypatch):
     _, client = make_client({"tier": "free"}, mode="off")
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "dry"})
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "dry"})
     assert res.status_code == 403
 
 
@@ -242,7 +242,7 @@ def test_the_pro_requirement_can_be_lifted_for_the_experiment(make_client, monke
     monkeypatch.setenv("DIAGNOSIS_REQUIRES_PRO", "off")
     _, client = make_client({"tier": "free"}, mode="on")
     model(monkeypatch, '{"seesAProblem": false, "photoIsEnough": true, "causes": []}')
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "dry"})
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "dry"})
     assert res.status_code == 200
 
 

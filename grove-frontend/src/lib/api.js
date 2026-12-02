@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { setFileToken, clearFileToken, fileUrl } from './fileToken';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API_BASE = `${BACKEND_URL}/api`;
@@ -379,12 +380,15 @@ export const uploadAPI = {
   }),
 };
 
-// Helper to get file URL
-export const getFileUrl = (path) => {
-  if (!path) return null;
-  if (path.startsWith('http')) return path;
-  const token = localStorage.getItem('grove_access_token');
-  return `${API_BASE}/files/${path}${token ? `?auth=${token}` : ''}`;
+// Photo links carry a short-lived file token, never the sign-in token (see lib/fileToken.js).
+export const getFileUrl = (path) => fileUrl(API_BASE, path);
+
+// Ask the server for a fresh file token. Called when the session starts and again before the last one runs out.
+export const refreshFileToken = async () => {
+  const res = await api.get('/auth/file-token');
+  setFileToken(res.data.token, res.data.expires_in);
 };
+
+export { clearFileToken };
 
 export default api;

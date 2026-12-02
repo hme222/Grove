@@ -103,7 +103,7 @@ def test_events_are_checked_and_stored_with_the_arm(make_client):
 
 def test_the_photo_check_is_closed_to_the_control_arm(make_client):
     _, client = make_client(mode="off")
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "dry"})
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "dry"})
     assert res.status_code == 403
 
 
@@ -113,7 +113,7 @@ def test_the_photo_check_asks_for_the_soil_check_and_makes_no_ai_call(make_clien
     async def boom(*a, **k):
         raise AssertionError("the model must not be called before a soil answer")
     monkeypatch.setattr(server, "call_claude_vision", boom)
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "not_checked"})
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "not_checked"})
     assert res.json()["needsSoilCheck"] is True
 
 
@@ -124,7 +124,7 @@ def test_the_photo_check_returns_a_cleaned_result_and_records_it(make_client, mo
         assert "wet or soggy" in prompt
         return '{"seesAProblem": true, "photoIsEnough": true, "causes": [{"title": "Too much water", "likelihood": "high", "why": "Soil is wet", "check": "Lift the pot", "fix": "Let it dry"}]}'
     monkeypatch.setattr(server, "call_claude_vision", fake)
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "wet"}).json()
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "wet"}).json()
     assert res["causes"][0]["title"] == "Too much water" and res["confidence"] == "Fairly sure"
     assert db.experiment_events.docs[-1]["event"] == "photo_check_result"
     assert db.experiment_events.docs[-1]["props"]["soil"] == "wet"
@@ -136,6 +136,6 @@ def test_a_model_failure_says_so_and_keeps_the_list_working(make_client, monkeyp
     async def fail(*a, **k):
         raise RuntimeError("down")
     monkeypatch.setattr(server, "call_claude_vision", fail)
-    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "AAAA", "soil_answer": "dry"}).json()
+    res = client.post("/api/plants/diagnose-photo", json={"image_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "soil_answer": "dry"}).json()
     assert res["error"] == "diagnosis_unavailable"
     assert db.experiment_events.docs[-1]["event"] == "photo_check_failed"

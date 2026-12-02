@@ -59,5 +59,14 @@ def get_object(path: str) -> tuple:
     return stream.read(), content_type
 
 
+def owns_path(path: str, user_id: str) -> bool:
+    """Whether a stored file sits in this person's own upload folder: <anything>/uploads/<user id>/<file>.
+    The app prefix is not part of the test, so a rename of it can never lock someone out of their own photos."""
+    if not path or not user_id or "://" in path:
+        return False
+    parts = path.split("/")
+    return len(parts) >= 3 and ".." not in parts and parts[-3] == "uploads" and parts[-2] == user_id and bool(parts[-1])
+
+
 def generate_storage_path(user_id: str, ext: str = "png") -> str:
     return f"{APP_NAME}/uploads/{user_id}/{uuid.uuid4()}.{ext}"

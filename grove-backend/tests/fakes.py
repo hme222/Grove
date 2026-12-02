@@ -28,6 +28,10 @@ class Cursor:
         self.docs.sort(key=lambda d: d.get(key) or "", reverse=direction < 0)
         return self
 
+    def skip(self, n):
+        self.docs = self.docs[n:]
+        return self
+
     def limit(self, n):
         self.docs = self.docs[:n]
         return self

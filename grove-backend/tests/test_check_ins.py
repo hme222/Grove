@@ -263,7 +263,8 @@ def test_a_water_round_never_counts_and_leaves_the_streak_collection_alone(make_
 def test_a_plant_photo_is_recorded_as_a_check_in(make_client, monkeypatch):
     db, client = make_client()
     monkeypatch.setattr(server, "put_object", lambda path, data, ct: {"path": path, "size": len(data)})
-    res = client.post("/api/plants/p0/photos", files={"file": ("a.png", b"123", "image/png")})
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32  # the upload now checks the bytes really are an image
+    res = client.post("/api/plants/p0/photos", files={"file": ("a.png", png, "image/png")})
     assert res.status_code == 200, res.text
     assert client.get("/api/users/me/check-ins").json()["this_week"] == 1
 

@@ -92,7 +92,7 @@ def identify_client(monkeypatch):
     def build(model_json, species):
         monkeypatch.setattr(server, "db", FakeDb(species))
 
-        async def fake_b64(_payload):
+        async def fake_b64(_payload, _user_id):
             return "abc"
 
         async def fake_vision(*_args, **_kwargs):
