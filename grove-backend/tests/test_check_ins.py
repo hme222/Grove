@@ -296,7 +296,7 @@ def test_the_feed_and_swaps_are_unlocked_for_everyone_with_no_streak(make_client
 
 def test_the_swap_deck_browses_without_a_streak(make_client):
     db, client = make_client(plants=0)
-    db.plants.docs.append({"id": "other", "user_id": "u2", "common_name": "Pothos"})
+    db.plants.docs.append({"id": "other", "user_id": "u2", "common_name": "Pothos", "offered_for_swap": True})
     db.users.docs.append({"id": "u2", "username": "other"})
     body = client.get("/api/swap/deck").json()
     assert body["unlocked"] is True
@@ -349,7 +349,7 @@ def test_weekly_check_in_badges_replace_the_nine_streak_tiers():
     assert not any(s.startswith("streak_") for s in slugs)
     assert not any(s.startswith("streak_") for s in badge_catalog.EARNABLE_SLUGS)
     assert badge_catalog.BADGE_FAMILIES["checkin"] == ["checkin_first", "checkin_weeks_4", "checkin_weeks_12"]
-    assert badge_catalog.BADGE_SEED_VERSION.endswith("v3")
+    assert int(badge_catalog.BADGE_SEED_VERSION.rsplit("v", 1)[1]) >= 3  # bumped when the check-in badges replaced the streak tiers
 
 
 def test_no_badge_asks_for_days_in_a_row_of_care():

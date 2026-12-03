@@ -24,7 +24,9 @@ load_dotenv(Path(__file__).parent / '.env')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 logger = logging.getLogger(__name__)
 
-BHL_API_KEY = "1b99b60b-4ae3-4bcc-9680-919389ec74a2"
+BHL_API_KEY = os.environ.get("BHL_API_KEY", "")
+if not BHL_API_KEY:
+    raise SystemExit("Set BHL_API_KEY in grove-backend/.env first.")
 BHL_BASE = "https://www.biodiversitylibrary.org/api3"
 MAX_ILLUSTRATIONS_PER_SPECIES = 5  # Keep it reasonable
 

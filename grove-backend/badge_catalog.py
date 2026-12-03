@@ -22,7 +22,7 @@ Per scoping round + user message:
 """
 from typing import List, Dict, Optional
 
-BADGE_SEED_VERSION = "14c3c-174-v3"
+BADGE_SEED_VERSION = "14c3c-174-v4"
 
 
 def _b(slug: str, name: str, category: str, subcategory: str,
@@ -424,8 +424,8 @@ _COMMUNITY_BADGES: List[Dict] = [
        "Suggest a grove that a friend joined", icon="user-plus"),
 
     # Swaps — 6 (verified_user is earnable, swap_first auto-awards once swap data exists)
-    _b("verified_user", "Verified", "Community", "Swaps",
-       "Complete user verification", icon="shield-check", earnable=True),
+    _b("verified_user", "Pact signed", "Community", "Swaps",
+       "Sign the FloraGrove community pact", icon="shield-check", earnable=True),
     _b("swap_first", "First swap", "Community", "Swaps",
        "Complete your first plant swap", icon="repeat", earnable=True,
        family="swap", family_order=1),

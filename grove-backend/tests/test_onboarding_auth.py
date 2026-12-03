@@ -626,3 +626,33 @@ def test_guessing_the_password_through_email_change_is_limited(verifying):
         assert verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "wrong1234"}).status_code == 403
     res = verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "secret12"})
     assert res.status_code == 429
+
+
+def test_the_password_free_email_change_works_once_and_then_the_password_is_needed(verifying):
+    out = register(verifying)
+    sign_in_as(out["user"]["id"])
+    first = verifying.post("/api/auth/email/change", json={"email": "maya@new.com"})
+    assert first.status_code == 200
+    # The change itself leaves the address unconfirmed, but the free first try is spent.
+    second = verifying.post("/api/auth/email/change", json={"email": "thief@new.com"})
+    assert second.status_code == 403
+    assert verifying.db.users.docs[0]["email"] == "maya@new.com"
+
+
+def test_confirming_the_email_also_spends_the_free_first_change(verifying):
+    out = register(verifying)
+    token = token_from(verifying.sent[0][1])
+    sign_in_as(out["user"]["id"])
+    assert verifying.post("/api/auth/email/confirm", json={"token": token}).status_code == 200
+    assert verifying.db.users.docs[0].get("email_first_change_open") is False
+
+
+def test_the_free_first_change_is_limited_too(verifying):
+    out = register(verifying)
+    sign_in_as(out["user"]["id"])
+    verifying.db.users.docs[0]["email_first_change_open"] = True
+    codes = []
+    for i in range(rate_limit.EMAIL_CHANGE_USER[0] + 1):
+        verifying.db.users.docs[0]["email_first_change_open"] = True  # keep the free try open to test the limiter alone
+        codes.append(verifying.post("/api/auth/email/change", json={"email": f"x{i}@new.com"}).status_code)
+    assert codes[-1] == 429

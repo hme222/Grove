@@ -14,10 +14,12 @@ year, a friends-and-family comp (free through Jan 31, 2027) or any other grant i
 Because it lives on the account and not on a TestFlight install, it carries over to the App Store version.
 
 A free ID is used only when the photo is identified with confidence, so a blurry photo or a model failure never costs a
-new owner one of their three. The limit is checked before the model is called and the count goes up after a good result,
-so two requests in the same instant could overshoot by one; the burst cap keeps that small.
+new owner one of their three. The limit is checked before the model is called and the count goes up after a good result.
+Each request that passes reserves a place in memory first (see "calls that are on their way"), so parallel
+requests can't all get through; the reservation is given back when the call is counted.
 """
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 PRO_TIERS = {"pro", "florist_pro"}
@@ -132,6 +134,47 @@ def cap_detail(code: str) -> dict:
 
 # ---------- usage records ----------
 
+# ---------- calls that are on their way ----------
+# A call is counted only after the model answers, which takes seconds, so parallel requests would all pass the check
+# first. Each request that passes reserves a place here, in memory (the API runs as one process, like the rate limits),
+# and gives it back when its call is counted. A call that never finishes stops holding its place after PENDING_SECONDS.
+PENDING_SECONDS = 120
+_pending = {}  # user id -> list of (reserved at, uses a free photo ID)
+
+
+def time_now() -> float:
+    return time.monotonic()
+
+
+def reset_pending():
+    _pending.clear()
+
+
+def pending(user_id, free=None, now=None) -> int:
+    now = time_now() if now is None else now
+    held = [(at, f) for at, f in _pending.get(user_id, []) if now - at < PENDING_SECONDS]
+    if held:
+        _pending[user_id] = held
+    else:
+        _pending.pop(user_id, None)
+    return sum(1 for _, f in held if free is None or f == free)
+
+
+def reserve(user_id, free=False):
+    """Hold a place for a call that is about to be made. Nothing here waits, so check and reserve can't be split."""
+    _pending.setdefault(user_id, []).append((time_now(), bool(free)))
+
+
+def release(user_id, free=False):
+    held = _pending.get(user_id, [])
+    for i, (_, f) in enumerate(held):
+        if f == bool(free):
+            del held[i]
+            return
+    if held:  # a Pro account's photo ID call reserved without a free ID; give back whatever it held
+        held.pop(0)
+
+
 async def over_cap(db, user_id, now=None):
     """The code of the first cap this account has hit (burst, daily, monthly), or None."""
     now = now or _now()
@@ -140,13 +183,19 @@ async def over_cap(db, user_id, now=None):
         ("fair_use_daily", now - timedelta(days=1), _int_setting("AI_DAILY_CAP")),
         ("fair_use_monthly", now - timedelta(days=30), _int_setting("AI_MONTHLY_CAP")),
     )
+    counts = []
     for code, since, limit in checks:
-        if await db.ai_usage.count_documents({"user_id": user_id, "at": {"$gte": since}}) >= limit:
+        used = await db.ai_usage.count_documents({"user_id": user_id, "at": {"$gte": since}})
+        counts.append((code, used, limit))
+    held = pending(user_id)  # read after the last wait, so a request can't miss one that reserved meanwhile
+    for code, used, limit in counts:
+        if used + held >= limit:
             return code
     return None
 
 
 async def record_call(db, user_id, kind, now=None):
+    release(user_id, free=(kind == "identify"))
     await db.ai_usage.insert_one({"user_id": user_id, "kind": kind, "at": now or _now()})
 
 

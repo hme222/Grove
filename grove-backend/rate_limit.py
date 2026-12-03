@@ -9,6 +9,7 @@ import time
 from collections import defaultdict, deque
 from typing import Optional
 
+import logging
 from fastapi import HTTPException, Request
 
 # (tries, seconds). Sign-in is also counted per email, so one account can't be guessed at from many addresses.
@@ -19,6 +20,7 @@ FORGOT_IP = (5, 3600)
 RESET_IP = (10, 3600)
 REFRESH_IP = (60, 60)
 WAITLIST_IP = (10, 3600)
+UPLOAD_USER = (60, 600)  # photo uploads per signed-in account: a real person adds a few at a time, a script adds hundreds
 EMAIL_CHANGE_USER = (5, 600)  # password guesses made through the change-email form, per signed-in account
 
 _MAX_KEYS = 20000
@@ -96,7 +98,10 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def refuse(wait: int):
+def refuse(wait: int, key: str = ""):
+    # Log the kind of limit (the part of the key before the identifying value), never who it was about.
+    import security_log
+    security_log.event("auth.lockout", logging.WARNING, limit=":".join(key.split(":")[:2]), retry_after=wait)
     raise HTTPException(
         status_code=429,
         detail={"code": "rate_limited", "message": "Too many tries. Wait a few minutes and try again."},
@@ -107,14 +112,14 @@ def refuse(wait: int):
 def check(key: str, rule: tuple):
     wait = limiter.hit(key, rule[0], rule[1])
     if wait is not None:
-        refuse(wait)
+        refuse(wait, key)
 
 
 def check_failures(key: str, rule: tuple):
     """Refuse if this key has already failed too often. Counts nothing: a try is only counted when it fails."""
     wait = limiter.retry_after(key, rule[0], rule[1])
     if wait is not None:
-        refuse(wait)
+        refuse(wait, key)
 
 
 def record_failure(key: str, rule: tuple):

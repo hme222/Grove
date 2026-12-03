@@ -65,7 +65,7 @@ export const LESSON_QUIZZES = {
   'habit-stacking': [
     {
       id: 'what-to-do',
-      prompt: 'Your habit cue fires: you have just ground your coffee. What do you do at the plant?',
+      prompt: 'It is Sunday and your coffee is done, which is your cue. You are standing by your plants. What do you do?',
       options: [
         { id: 'a', label: 'Check the soil, and water only if it is dry.', correct: true, why: 'The cue is a reminder to look. Check the soil before watering, then decide.' },
         { id: 'b', label: 'Water it, because the habit says it is time.', why: 'A habit is a reminder to check, not an order to water. Watering on a routine ignores what the soil needs.' },
@@ -103,7 +103,7 @@ export const LESSON_ACTIONS = {
   },
   'habit-stacking': {
     to: '/care/today',
-    text: 'Open Today and pick the daily moment you will use to check your plants.',
+    text: 'Open Today and pick the moment you will use to check your plants. A weekly one, like Sunday morning, counts.',
     cta: 'Open Today',
   },
 };

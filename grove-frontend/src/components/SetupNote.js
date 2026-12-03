@@ -77,7 +77,7 @@ export default function SetupNote({ sheet = false }) {
     return (
       <Frame sheet={sheet} label="Reminders" testId="reminder-note">
         <p className="font-plant text-base font-semibold text-grove-cream">One reminder a day, only when needed</p>
-        <p className="mt-1 font-ui text-sm text-grove-sage">We send a single message when plants need a check. You can turn it off any time.</p>
+        <p className="mt-1 font-ui text-sm text-grove-sage">We send one message when plants need a check, so you don’t have to remember. It works best next to something you already do, like your morning coffee. You can turn it off any time.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" onClick={doneReminders} data-testid="reminder-keep" className={primary}>Sounds good</button>
           <button type="button" onClick={turnOffReminders} data-testid="reminder-off" className={equal}>Turn off</button>

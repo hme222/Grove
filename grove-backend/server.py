@@ -22,7 +22,30 @@ from auth import (
     create_file_token, decode_file_token
 )
 import rate_limit
+import security_log
 import auth as auth_module
+
+logging.getLogger("uvicorn.access").addFilter(security_log.RedactFileToken())
+
+_header_user = get_current_user  # reads and checks the token; the wrappers below also check the account
+
+
+async def get_current_user(request: Request) -> dict:
+    """The signed-in user. Beyond the token itself, the account must still exist and its token_version must match,
+    so a password reset, signing out everywhere or an email change ends access tokens as well as refresh tokens."""
+    payload = await _header_user(request)
+    user = await db.users.find_one({"id": payload.get("user_id")}, {"_id": 0, "token_version": 1, "id": 1})
+    if not user or payload.get("tv", 0) != user.get("token_version", 0):
+        raise HTTPException(status_code=401, detail="Session ended. Please sign in again.")
+    return payload
+
+
+async def get_optional_user(request: Request) -> Optional[dict]:
+    try:
+        return await get_current_user(request)
+    except HTTPException:
+        return None
+
 from storage import init_storage, put_object, get_object, generate_storage_path, owns_path
 from room_light import light_fit, normalize_light
 from species_lookup import lookup as species_lookup_value, name_index as species_name_index, search_query as species_search_query
@@ -594,6 +617,7 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
         user["email_confirmed_at"] = datetime.now(timezone.utc).isoformat()
     elif auth_flow.email_verification_enabled():
         user["email_confirmed"] = False
+        user["email_first_change_open"] = True  # one password-free "use a different email" try, see change_email
     await db.users.insert_one(user)
     await db.streaks.insert_one({
         "id": str(uuid.uuid4()), "user_id": user_id,
@@ -619,7 +643,7 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
 @api_router.post("/auth/login", dependencies=[Depends(rate_limit.by_ip("login", rate_limit.LOGIN_IP))])
-async def login(input: LoginInput):
+async def login(input: LoginInput, request: Request):
     # Counted per email as well as per address, so one account can't be guessed at from many addresses. Only failed
     # tries count, so nobody can lock someone out of their own account by signing in to it, only by guessing at it.
     email_key = f"login:email:{input.email.strip().lower()}"
@@ -629,14 +653,16 @@ async def login(input: LoginInput):
     password_ok = verify_password(input.password, user['password_hash'] if has_password else _DUMMY_PASSWORD_HASH)
     if not has_password or not password_ok:
         rate_limit.record_failure(email_key, rate_limit.LOGIN_EMAIL)
+        security_log.event("auth.login.failure", logging.WARNING, email=security_log.mask_email(input.email), ip=rate_limit.client_ip(request))
         raise HTTPException(status_code=401, detail="Invalid email or password")
     lowercase = user['email'].lower()
     if user['email'] != lowercase and not await db.users.find_one({"email": lowercase}):
         # An older account stored with capitals is tidied the first time it signs in.
         await db.users.update_one({"id": user['id']}, {"$set": {"email": lowercase}})
         user['email'] = lowercase
-    access_token = create_access_token(user['id'], user['email'])
+    access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
+    security_log.event("auth.login.success", user_id=user['id'], ip=rate_limit.client_ip(request))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
@@ -648,8 +674,9 @@ async def refresh_token(input: RefreshInput):
         raise HTTPException(status_code=401, detail="User not found")
     # A password reset raises token_version, so a session that was open before it can't be refreshed.
     if payload.get('tv', 0) != user.get('token_version', 0):
+        security_log.event("auth.refresh.rejected", logging.WARNING, user_id=user['id'], reason="session_ended")
         raise HTTPException(status_code=401, detail="Session ended. Please sign in again.")
-    access_token = create_access_token(user['id'], user['email'])
+    access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     new_refresh = create_refresh_token(user['id'], user.get('token_version', 0))
     return {"access_token": access_token, "refresh_token": new_refresh}
 
@@ -692,7 +719,7 @@ async def test_login():
             "social_feed_unlocked": True, "collection_showcase_unlocked": False,
             "swap_unlocked": False, "updated_at": datetime.now(timezone.utc).isoformat()
         })
-    access_token = create_access_token(user['id'], user['email'])
+    access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
@@ -794,6 +821,7 @@ async def reset_password(body: ResetPasswordBody):
         "$set": {"password_hash": hash_password(body.password), "updated_at": now},
         "$inc": {"token_version": 1},
     })
+    security_log.event("auth.password_reset.completed", user_id=user["id"])
     return {"reset": True}
 
 
@@ -817,7 +845,7 @@ async def confirm_email(body: EmailConfirmBody):
     await db.email_tokens.update_one({"token_hash": record["token_hash"]}, {"$set": {"used_at": now}})
     await db.users.update_one(
         {"id": user["id"]},
-        {"$set": {"email_confirmed": True, "email_confirmed_at": now, "updated_at": now}},
+        {"$set": {"email_confirmed": True, "email_confirmed_at": now, "email_first_change_open": False, "updated_at": now}},
     )
     return {"confirmed": True, "email": user["email"], "display_name": user.get("display_name")}
 
@@ -835,22 +863,32 @@ async def change_email(body: EmailChangeBody, current_user: dict = Depends(get_c
     current = await db.users.find_one({"id": current_user['user_id']})
     # Moving an address is how an account gets taken over, so it takes the password. The one exception is the
     # first-run "use a different email" step, while the address is still waiting for its first confirmation
-    # (email_confirmed is explicitly False). An older account with no flag counts as confirmed.
-    pending_first_confirmation = bool(current) and current.get("email_confirmed") is False
+    # (email_confirmed is explicitly False) and only once: the flag is set at sign-up and spent by the first change
+    # or by confirming. A change leaves the address unconfirmed, so without the flag a second change would be free too.
+    # An older account with no flag counts as confirmed.
+    pending_first_confirmation = (
+        bool(current) and current.get("email_confirmed") is False and current.get("email_first_change_open") is True
+    )
+    if current:
+        # Every try is counted per account, free or not: a guess when a password is needed, a mail sent when not.
+        rate_limit.check(f"emailchange:user:{current_user['user_id']}", rate_limit.EMAIL_CHANGE_USER)
     if current and not pending_first_confirmation:
         if not current.get("password_hash"):
             raise HTTPException(status_code=403, detail="This account signs in with Apple or Google, so its email can't be changed here.")
-        # Each try is a password guess, so they are counted per account.
-        rate_limit.check(f"emailchange:user:{current_user['user_id']}", rate_limit.EMAIL_CHANGE_USER)
         if not body.current_password or not verify_password(body.current_password, current["password_hash"]):
             raise HTTPException(status_code=403, detail="Enter your current password to change your email.")
     other = await _find_user_by_email(email)
     if other and other.get("id") != current_user['user_id']:
         raise HTTPException(status_code=400, detail="That email is already registered")
     now = datetime.now(timezone.utc).isoformat()
+    security_log.event("account.email_changed", user_id=current_user['user_id'],
+                       old=security_log.mask_email((current or {}).get("email")), new=security_log.mask_email(email))
+    # Moving the address ends every other session; this one is handed a fresh token below.
     await db.users.update_one(
         {"id": current_user['user_id']},
-        {"$set": {"email": email, "email_confirmed": False, "email_confirmation_sent_at": None, "updated_at": now}},
+        {"$set": {"email": email, "email_confirmed": False, "email_confirmation_sent_at": None,
+                  "email_first_change_open": False, "updated_at": now},
+         "$inc": {"token_version": 1}},
     )
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user:
@@ -860,7 +898,19 @@ async def change_email(body: EmailChangeBody, current_user: dict = Depends(get_c
     except Exception:
         logger.exception("Could not send the confirmation email after an email change")
         raise HTTPException(status_code=502, detail="We couldn't send that email. Try again in a minute.")
-    return {"sent": True, "email": email}
+    return {
+        "sent": True, "email": email,
+        "access_token": create_access_token(user['id'], user['email'], user.get('token_version', 0)),
+        "refresh_token": create_refresh_token(user['id'], user.get('token_version', 0)),
+    }
+
+
+@api_router.post("/auth/logout-all")
+async def logout_all(current_user: dict = Depends(get_current_user)):
+    """Sign out of every device, this one included: every access and refresh token issued so far stops working."""
+    await db.users.update_one({"id": current_user['user_id']}, {"$inc": {"token_version": 1}})
+    security_log.event("auth.logout_all", user_id=current_user['user_id'])
+    return {"message": "Signed out everywhere"}
 
 
 class SSOBody(BaseModel):
@@ -897,7 +947,7 @@ async def sso_sign_in(provider: str, body: SSOBody):
         await db.users.update_one({"id": created["user"]["id"]}, {"$set": {identity_key: claims["sub"]}})
         user = await db.users.find_one({"id": created["user"]["id"]})
         is_new = True
-    access_token = create_access_token(user['id'], user['email'])
+    access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token, "is_new": is_new}
@@ -923,6 +973,7 @@ class UserUpdate(BaseModel):
     profile_public: Optional[bool] = None
     care_public: Optional[bool] = None
     collection_public: Optional[bool] = None
+    share_location_for_swap: Optional[bool] = None  # off unless the person turns it on
     streak_public: Optional[bool] = None
     onboarding_complete: Optional[bool] = None
     is_florist: Optional[bool] = None
@@ -1816,7 +1867,7 @@ async def admin_grant_badge(
 ):
     admin = await db.users.find_one({"id": current_user['user_id']})
     if not admin or not admin.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
     target = await db.users.find_one({"id": user_id})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1844,7 +1895,7 @@ async def admin_revoke_badge(
 ):
     admin = await db.users.find_one({"id": current_user['user_id']})
     if not admin or not admin.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
     result = await db.user_badges.delete_one({"user_id": user_id, "badge_slug": slug})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Badge not held by user")
@@ -1894,7 +1945,8 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
     passed_ids = [p['plant_id'] async for p in db.swap_passes.find({"user_id": current_user['user_id']}, {"plant_id": 1})]
     interested_ids = [i['plant_id'] async for i in db.swap_interests.find({"user_id": current_user['user_id']}, {"plant_id": 1})]
     exclude_ids = set(passed_ids + interested_ids)
-    query = {"user_id": {"$ne": current_user['user_id']}, "is_archived": {"$ne": True}}
+    # Only plants their owner listed for swap. Nothing is on the deck by default.
+    query = {"user_id": {"$ne": current_user['user_id']}, "is_archived": {"$ne": True}, "offered_for_swap": True}
     if exclude_ids:
         query["id"] = {"$nin": list(exclude_ids)}
     cursor = db.plants.find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
@@ -1910,7 +1962,8 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
             "photo_url": p.get('photo_url', ''),
             "owner_username": (owner or {}).get('username', ''),
             "owner_display_name": (owner or {}).get('display_name', ''),
-            "owner_location": (owner or {}).get('location', ''),
+            # Location shows only when the owner chose to share it for swaps (off by default).
+            "owner_location": (owner or {}).get('location', '') if (owner or {}).get('share_location_for_swap') is True else '',
             # Pre-testing diagnostic: surface verified flags so the swap
             # deck card can render the Verified Pro checkmark next to the
             # plant owner's username.
@@ -2033,6 +2086,7 @@ class PlantUpdate(BaseModel):
     notes: Optional[str] = Field(None, max_length=2000)
     watering_frequency_days: Optional[int] = Field(None, ge=1, le=limits.MAX_WATERING_DAYS)
     is_archived: Optional[bool] = None
+    offered_for_swap: Optional[bool] = None  # on the swap deck only when the owner lists it
     # Phase 13 — when user manually edits species name, set ai_species_confirmed=True
     ai_species_confirmed: Optional[bool] = None
 
@@ -2196,16 +2250,42 @@ async def undo_water_round(round_id: str, current_user: dict = Depends(get_curre
     await db.water_rounds.update_one({"id": round_id}, {"$set": {"undone": True}})
     return {"undone": restored}
 
+FREE_PLANT_LIMIT = 15
+FREE_ACTIVE_BOUQUET_LIMIT = 2
+
+
+async def _require_plant_room(user_id: str, adding: int = 1):
+    """The free plan holds 15 plants. Every way a plant becomes active again or new counts, not only creating one.
+    Pro by a paid tier or by a `pro_until` grant has no limit (entitlements.is_pro decides who is Pro)."""
+    user = await db.users.find_one({"id": user_id})
+    if user and entitlements.is_pro(user):
+        return
+    existing = await db.plants.count_documents({"user_id": user_id, "is_archived": {"$ne": True}})
+    if existing + adding > FREE_PLANT_LIMIT:
+        if adding == 1:
+            raise HTTPException(status_code=403, detail=f"Free tier limited to {FREE_PLANT_LIMIT} plants. Upgrade to Pro for unlimited.")
+        raise HTTPException(
+            status_code=403,
+            detail=f"Free tier limited to {FREE_PLANT_LIMIT} plants. You have {existing} and tried to add {adding}."
+        )
+
+
+async def _require_bouquet_room(user_id: str):
+    user = await db.users.find_one({"id": user_id})
+    if user and entitlements.is_pro(user):
+        return
+    active = await db.bouquets.count_documents({"user_id": user_id, "is_active": True})
+    if active >= FREE_ACTIVE_BOUQUET_LIMIT:
+        raise HTTPException(
+            status_code=403,
+            detail=f"You've reached the free tier limit of {FREE_ACTIVE_BOUQUET_LIMIT} active bouquets. Archive one to add another, or upgrade to track unlimited arrangements."
+        )
+
+
 @api_router.post("/plants")
 async def create_plant(input: PlantCreate, current_user: dict = Depends(get_current_user)):
     input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
-    # Check tier limits
-    user = await db.users.find_one({"id": current_user['user_id']})
-    if user and user.get('tier', 'free') == 'free':
-        count = await db.plants.count_documents({"user_id": current_user['user_id'], "is_archived": {"$ne": True}})
-        if count >= 15:
-            raise HTTPException(status_code=403, detail="Free tier limited to 15 plants. Upgrade to Pro for unlimited.")
-    
+    await _require_plant_room(current_user['user_id'])
     now = datetime.now(timezone.utc)
     watering_days = input.watering_frequency_days
     watering_source = 'user' if watering_days else 'ai'
@@ -2239,6 +2319,7 @@ async def create_plant(input: PlantCreate, current_user: dict = Depends(get_curr
         "species_id": input.species_id, "nickname": input.nickname or "",
         "room": input.room or "", "grow_medium": grow_medium,
         "photo_url": input.photo_url or "", "notes": input.notes or "",
+        "offered_for_swap": False,  # a plant is never on the swap deck until its owner lists it
         # Phase 14A.2 — initialize photo gallery (cap 10). Seeded with the
         # creation photo if provided so the growth timeline has a day-0 anchor.
         "photos": (
@@ -2318,6 +2399,8 @@ async def update_plant(plant_id: str, input: PlantUpdate, current_user: dict = D
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
     updates = {k: v for k, v in input.model_dump().items() if v is not None}
+    if updates.get('is_archived') is False and plant.get('is_archived') is True:
+        await _require_plant_room(current_user['user_id'])  # bringing one back takes a place, same as adding one
     if 'watering_frequency_days' in updates:
         now = datetime.now(timezone.utc)
         last_watered = plant.get('last_watered_at', now.isoformat())
@@ -2346,6 +2429,8 @@ async def delete_plant(plant_id: str, current_user: dict = Depends(get_current_u
 @api_router.post("/plants/{plant_id}/restore")
 async def restore_plant(plant_id: str, current_user: dict = Depends(get_current_user)):
     """Undo an archive. Care history was never removed, so the plant comes back whole."""
+    if await db.plants.find_one({"id": plant_id, "user_id": current_user['user_id'], "is_archived": True}):
+        await _require_plant_room(current_user['user_id'])
     result = await db.plants.update_one(
         {"id": plant_id, "user_id": current_user['user_id'], "is_archived": True},
         {"$set": {"is_archived": False, "updated_at": datetime.now(timezone.utc).isoformat()}}
@@ -2626,10 +2711,22 @@ async def get_due_today(current_user: dict = Depends(get_current_user)):
 ALLOWED_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp', 'gif'}
 
 
-async def _read_validated_image(file: UploadFile):
+MAX_STORED_FILES_PER_USER = 1000  # photos kept per account; deleted ones don't count
+
+
+async def _upload_guard(user_id: str):
+    """Before a photo is read: a rate limit per account, and a ceiling on how many files one account can keep."""
+    rate_limit.check(f"upload:user:{user_id}", rate_limit.UPLOAD_USER)
+    kept = await db.files.count_documents({"user_id": user_id, "is_deleted": False})
+    if kept >= MAX_STORED_FILES_PER_USER:
+        raise HTTPException(status_code=403, detail="You've reached the photo storage limit. Delete some photos to add more.")
+
+
+async def _read_validated_image(file: UploadFile, user_id: str):
     """Read an uploaded photo and refuse anything that isn't one: a file type that isn't an image, an empty file,
     one over the size limit, or bytes that aren't really a JPEG, PNG, WebP or GIF. Returns (data, extension, the type
     found in the bytes). The client's own file name and content type are never trusted."""
+    await _upload_guard(user_id)
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "png"
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"File type .{ext} not allowed")
@@ -2646,7 +2743,7 @@ async def _read_validated_image(file: UploadFile):
 
 @api_router.post("/upload")
 async def upload_file(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
-    data, ext, sniffed = await _read_validated_image(file)
+    data, ext, sniffed = await _read_validated_image(file, current_user['user_id'])
     path = generate_storage_path(current_user['user_id'], ext)
     try:
         result = put_object(path, data, sniffed)
@@ -2672,20 +2769,59 @@ async def file_token(current_user: dict = Depends(get_current_user)):
     return {"token": create_file_token(current_user['user_id']), "expires_in": auth_module.FILE_TOKEN_EXPIRE_MINUTES * 60}
 
 
+async def _can_see_post(post: dict, viewer_id: str) -> bool:
+    """A post is for its author and for people who share a grove with the author, which is the same rule the feed uses."""
+    if post['user_id'] == viewer_id:
+        return True
+    mine = await db.grove_members.find({"user_id": viewer_id}).to_list(200)
+    grove_ids = [m['grove_id'] for m in mine]
+    return bool(grove_ids) and bool(await db.grove_members.find_one(
+        {"user_id": post['user_id'], "grove_id": {"$in": grove_ids}}
+    ))
+
+
+async def _may_read_file(path: str, viewer_id: str) -> bool:
+    """Whether this signed-in person may read the file: their own, or one the app already shows them."""
+    if owns_path(path, viewer_id):
+        return True
+    if await db.bouquets.find_one({"photo_url": path}):  # the shared bouquet page is public
+        return True
+    # The cover photo of a plant its owner listed for swap, which is what the swap deck shows.
+    if await db.plants.find_one({"photo_url": path, "offered_for_swap": True, "is_archived": {"$ne": True}}):
+        return True
+    post = await db.posts.find_one({"photo_url": path})
+    if post and await _can_see_post(post, viewer_id):
+        return True
+    comment = await db.comments.find_one({"photo_url": path})
+    if comment:
+        parent = await db.posts.find_one({"id": comment.get('post_id')})
+        if parent and await _can_see_post(parent, viewer_id):
+            return True
+    message = await db.grove_messages.find_one({"photo_path": path, "is_deleted": False})
+    if message and await db.grove_members.find_one({"grove_id": message['grove_id'], "user_id": viewer_id}):
+        return True
+    return False
+
+
 @api_router.get("/files/{path:path}")
 async def download_file(path: str, ft: Optional[str] = None, current_user: dict = Depends(get_optional_user)):
-    # Files are private to people who are signed in: by the Authorization header, or by a file token in the link
-    # (an <img> can't send a header). The one open case is a bouquet photo, because the shared bouquet page
-    # (/bouquet/:slug) shows it to visitors who have no account.
-    signed_in = bool(current_user)
-    if not signed_in and ft:
+    # A file is private to its owner. Other people can read it only where the app already shows it to them (see
+    # _may_read_file). The caller is known by the Authorization header or by a file token in the link (an <img>
+    # can't send a header). The one open case is a bouquet photo, because the shared bouquet page (/bouquet/:slug)
+    # shows it to visitors who have no account.
+    viewer_id = current_user['user_id'] if current_user else None
+    if not viewer_id and ft:
         try:
             holder = decode_file_token(ft)
-            signed_in = bool(await db.users.find_one({"id": holder['user_id']}))
+            if await db.users.find_one({"id": holder['user_id']}):
+                viewer_id = holder['user_id']
         except HTTPException:
-            signed_in = False
-    if not signed_in and not await db.bouquets.find_one({"photo_url": path}):
-        raise HTTPException(status_code=401, detail="Not authenticated")
+            viewer_id = None
+    if not viewer_id:
+        if not await db.bouquets.find_one({"photo_url": path}):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+    elif not await _may_read_file(path, viewer_id):
+        raise HTTPException(status_code=404, detail="File not found")  # same answer as a file that isn't there
     try:
         data, content_type = get_object(path)
     except Exception:
@@ -2876,15 +3012,20 @@ async def _ai_guard(current_user: dict, *, uses_free_id: bool = False, needs_pro
     402 means the plan doesn't include it (Pro only, or the free photo IDs are used up); 429 means a cost cap was hit.
     Both carry a code and words that say what the person can still do. See entitlements.py.
     """
-    user = await db.users.find_one({"id": current_user["user_id"]}) or {}
+    uid = current_user["user_id"]
+    user = await db.users.find_one({"id": uid}) or {}
     pro = entitlements.is_pro(user)
+    cap = await entitlements.over_cap(db, uid)
+    # From here nothing waits: the checks and the reservation happen in one step, so parallel requests can't all
+    # pass before any of them is counted. over_cap already counts the calls that are on their way.
     if needs_pro and not pro:
         raise HTTPException(status_code=402, detail=entitlements.pro_required_detail())
-    if uses_free_id and not pro and entitlements.free_ids_left(user) <= 0:
+    free = uses_free_id and not pro
+    if free and entitlements.free_ids_left(user) - entitlements.pending(uid, free=True) <= 0:
         raise HTTPException(status_code=402, detail=entitlements.free_limit_detail())
-    cap = await entitlements.over_cap(db, current_user["user_id"])
     if cap:
         raise HTTPException(status_code=429, detail=entitlements.cap_detail(cap))
+    entitlements.reserve(uid, free=free)
     return pro
 
 
@@ -2937,12 +3078,12 @@ async def diagnose_photo(body: DiagnosePhotoInput, current_user: dict = Depends(
     try:
         response = await call_claude_vision(
             photo_diagnosis.DIAGNOSIS_SYSTEM, photo_diagnosis.build_prompt(body.soil_answer), img_b64)
+        await entitlements.record_call(db, current_user["user_id"], "diagnosis")  # the model answered: counted
         result = photo_diagnosis.finish(parse_json_response(response))
     except Exception:
         logger.exception("diagnose_photo Claude error")
         await _log_experiment_event(current_user["user_id"], experiments.HELP_DIAGNOSIS, "photo_check_failed")
         return {"error": "diagnosis_unavailable", "message": "The photo check isn't available right now. The symptom list still works."}
-    await entitlements.record_call(db, current_user["user_id"], "diagnosis")
     await _log_experiment_event(
         current_user["user_id"], experiments.HELP_DIAGNOSIS, "photo_check_result",
         {"confidence": result["confidence"], "soil": body.soil_answer})
@@ -3002,9 +3143,22 @@ async def identify_plant(input: IdentifyPlantInput, current_user: dict = Depends
     }
     try:
         response = await call_claude_vision(IDENTIFY_SYSTEM, IDENTIFY_PROMPT, img_b64)
-        parsed = parse_json_response(response)
     except Exception:
         logger.exception("identify_plant Claude error")
+        entitlements.release(current_user["user_id"], free=not pro)  # the model never answered, so nothing was spent
+        return {
+            **fallback,
+            "error": "identification_failed",
+            "message": "Identification unavailable — you can enter details manually.",
+        }
+    # The model answered, so the call is counted even if the answer can't be read.
+    await entitlements.record_call(db, current_user["user_id"], "identify")
+    try:
+        parsed = parse_json_response(response)
+        if not isinstance(parsed, dict):
+            raise ValueError("the reply was not an object")
+    except Exception:
+        logger.exception("identify_plant could not read the reply")
         return {
             **fallback,
             "error": "identification_failed",
@@ -3027,7 +3181,6 @@ async def identify_plant(input: IdentifyPlantInput, current_user: dict = Depends
                 "severity": str(f.get('severity') or 'low'),
                 "suggestion": str(f.get('suggestion') or '')[:240],
             })
-    await entitlements.record_call(db, current_user["user_id"], "identify")
     out = {
         "identified": is_confident and bool(common),
         "isConfident": is_confident,
@@ -3120,8 +3273,10 @@ async def scan_room(input: IdentifyPlantInput, current_user: dict = Depends(get_
     fallback = {"plantsFound": 0, "roomDescription": "", "plants": []}
     try:
         response = await call_claude_vision(ROOM_SCAN_SYSTEM, ROOM_SCAN_PROMPT, img_b64)
+        await entitlements.record_call(db, current_user["user_id"], "scan_room")  # the model answered: counted
         parsed = parse_json_response(response)
-        await entitlements.record_call(db, current_user["user_id"], "scan_room")
+        if not isinstance(parsed, dict):
+            raise ValueError("the reply was not an object")
     except Exception:
         logger.exception("scan_room Claude error")
         return {**fallback, "error": "scan_failed", "message": "Room scan unavailable — try adding plants individually."}
@@ -3180,15 +3335,7 @@ async def batch_create_plants(input: BatchPlantsInput, current_user: dict = Depe
     for item in input.plants:
         item.photo_url = _own_photo(item.photo_url, current_user['user_id'])
 
-    user = await db.users.find_one({"id": current_user['user_id']})
-    is_free = (user or {}).get('tier', 'free') == 'free'
-    if is_free:
-        existing = await db.plants.count_documents({"user_id": current_user['user_id'], "is_archived": {"$ne": True}})
-        if existing + len(input.plants) > 15:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Free tier limited to 15 plants. You have {existing} and tried to add {len(input.plants)}."
-            )
+    await _require_plant_room(current_user['user_id'], adding=len(input.plants))
 
     now = datetime.now(timezone.utc)
     created: List[dict] = []
@@ -3260,7 +3407,7 @@ async def upload_plant_photo(plant_id: str, file: UploadFile = File(...), curren
     plant = await db.plants.find_one({"id": plant_id, "user_id": current_user['user_id']})
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
-    data, ext, sniffed = await _read_validated_image(file)
+    data, ext, sniffed = await _read_validated_image(file, current_user['user_id'])
     path = generate_storage_path(current_user['user_id'], ext)
     try:
         result = put_object(path, data, sniffed)
@@ -3348,7 +3495,7 @@ async def add_plant_photo(
             status_code=400,
             detail=f"Photo limit reached ({PLANT_PHOTO_CAP}). Delete a photo to add a new one.",
         )
-    data, ext, sniffed = await _read_validated_image(file)
+    data, ext, sniffed = await _read_validated_image(file, current_user['user_id'])
     path = generate_storage_path(current_user['user_id'], ext)
     try:
         result = put_object(path, data, sniffed)
@@ -3577,8 +3724,8 @@ async def get_bouquet_limits(current_user: dict = Depends(get_current_user)):
         "is_active": True
     })
     total_count = await db.bouquets.count_documents({"user_id": current_user['user_id']})
-    if tier == 'free':
-        max_active = 2
+    if not entitlements.is_pro(user):
+        max_active = FREE_ACTIVE_BOUQUET_LIMIT
         can_create = active_count < max_active
     else:
         max_active = None
@@ -3594,17 +3741,7 @@ async def get_bouquet_limits(current_user: dict = Depends(get_current_user)):
 @api_router.post("/bouquets")
 async def create_bouquet(input: BouquetCreate, current_user: dict = Depends(get_current_user)):
     # Free-tier limit: max 2 active bouquets. No gating on viewing/editing.
-    user = await db.users.find_one({"id": current_user['user_id']})
-    if user and user.get('tier', 'free') == 'free':
-        active_count = await db.bouquets.count_documents({
-            "user_id": current_user['user_id'],
-            "is_active": True
-        })
-        if active_count >= 2:
-            raise HTTPException(
-                status_code=403,
-                detail="You've reached the free tier limit of 2 active bouquets. Archive one to add another, or upgrade to track unlimited arrangements."
-            )
+    await _require_bouquet_room(current_user['user_id'])
     now = datetime.now(timezone.utc)
     slug = secrets.token_urlsafe(8)
     bouquet = {
@@ -3644,6 +3781,8 @@ async def update_bouquet(bouquet_id: str, input: BouquetUpdate, current_user: di
     if not bouquet:
         raise HTTPException(status_code=404, detail="Bouquet not found")
     updates = {k: v for k, v in input.model_dump().items() if v is not None}
+    if updates.get('is_active') is True and bouquet.get('is_active') is not True:
+        await _require_bouquet_room(current_user['user_id'])  # reactivating takes a place, same as adding one
     updates['updated_at'] = datetime.now(timezone.utc).isoformat()
     await db.bouquets.update_one({"id": bouquet_id}, {"$set": updates})
     updated = await db.bouquets.find_one({"id": bouquet_id})
@@ -3801,7 +3940,7 @@ async def upload_bouquet_photo(bouquet_id: str, file: UploadFile = File(...), cu
     bouquet = await db.bouquets.find_one({"id": bouquet_id, "user_id": current_user['user_id']})
     if not bouquet:
         raise HTTPException(status_code=404, detail="Bouquet not found")
-    data, ext, sniffed = await _read_validated_image(file)
+    data, ext, sniffed = await _read_validated_image(file, current_user['user_id'])
     path = generate_storage_path(current_user['user_id'], ext)
     try:
         result = put_object(path, data, sniffed)
@@ -5547,8 +5686,8 @@ async def _ensure_verified_badge() -> dict:
     doc = {
         "id": str(uuid.uuid4()),
         "slug": "verified_user",
-        "name": "Verified",
-        "description": "Signed the FloraGrove community pact and joined the verified swappers.",
+        "name": "Pact signed",
+        "description": "Signed the FloraGrove community pact.",
         "category": "Community",
         "icon": "shield-check",
         "tier": None,
@@ -5744,6 +5883,12 @@ class AdminVerifyBody(BaseModel):
     pro_started_at: Optional[str] = None
     pact_signed_at: Optional[str] = None
 
+def _deny_admin(current_user: dict):
+    """Refuse an admin route to someone who isn't an admin, and keep a record of the attempt."""
+    security_log.event("admin.denied", logging.WARNING, actor_id=(current_user or {}).get("user_id"))
+    raise HTTPException(status_code=403, detail="Admin access required")
+
+
 @api_router.post("/admin/users/{user_id}/verify")
 async def admin_verify_user(
     user_id: str, body: AdminVerifyBody,
@@ -5751,7 +5896,7 @@ async def admin_verify_user(
 ):
     admin = await db.users.find_one({"id": current_user['user_id']})
     if not admin or not admin.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
     target = await db.users.find_one({"id": user_id})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
@@ -5770,6 +5915,14 @@ async def admin_verify_user(
         if 'pro_started_at' not in updates:
             updates['pro_started_at'] = datetime.now(timezone.utc).isoformat()
     updates['updated_at'] = datetime.now(timezone.utc).isoformat()
+    changed = [k for k in updates if k != 'updated_at']
+    # Who changed what, from what to what: an append-only record, since this route can grant Pro and verified status.
+    await db.admin_audit.insert_one({
+        "id": str(uuid.uuid4()), "action": "verify_user", "actor_id": current_user['user_id'], "target_id": user_id,
+        "before": {k: target.get(k) for k in changed}, "after": {k: updates[k] for k in changed},
+        "at": updates['updated_at'],
+    })
+    security_log.event("admin.verify_user", actor_id=current_user['user_id'], target_id=user_id, fields=changed)
     await db.users.update_one({"id": user_id}, {"$set": updates})
     user = await db.users.find_one({"id": user_id})
     return serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
@@ -5799,7 +5952,7 @@ def _swap_eligibility(user: dict) -> dict:
     # 3. Verified
     if not user.get('is_verified'):
         missing.append("verified")
-        reasons.append("One-time verification required.")
+        reasons.append("Sign the community pact first.")
     return {
         "eligible": len(missing) == 0,
         "missing": missing,
@@ -6112,7 +6265,7 @@ async def get_received_interests(current_user: dict = Depends(get_current_user))
 async def get_demo_status(current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
     
     # Get status for all test accounts
     test_users = ["mayagreens", "rootsandstems", "clarenolan_studio", "groveling"]
@@ -6149,7 +6302,7 @@ async def get_demo_status(current_user: dict = Depends(get_current_user)):
 async def reset_test_account(username: str, current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user or not user.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
 
     if username not in ["mayagreens", "rootsandstems", "clarenolan_studio", "groveling"]:
         raise HTTPException(status_code=400, detail="Invalid test account")
@@ -6191,7 +6344,7 @@ async def set_quick_state(
 ):
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user.get('is_admin'):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        _deny_admin(current_user)
     
     target_user = await db.users.find_one({"username": username})
     if not target_user:
@@ -6269,6 +6422,35 @@ def cors_origins(env=os.environ):
     return origins
 
 
+MAX_BODY_BYTES = 2 * 1024 * 1024  # most requests are small JSON
+MAX_MEDIA_BODY_BYTES = 14 * 1024 * 1024  # a 10 MB photo, as a file or as base64 text, plus its wrapping
+_MEDIA_PATH_HINTS = ("/upload", "/photo", "/photos", "/identify", "/scan-room", "/diagnose", "/validate-photo")
+
+
+class BodySizeLimit:
+    """Refuse a request whose declared size is more than any screen sends, before its body is read into memory.
+    Photo routes get photo room; everything else gets a small limit. A request that doesn't declare its size is not
+    caught here (the proxy in front is the place for that)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            raw = dict(scope.get("headers") or []).get(b"content-length")
+            try:
+                size = int(raw) if raw is not None else 0
+            except ValueError:
+                size = 0
+            path = scope.get("path", "")
+            limit = MAX_MEDIA_BODY_BYTES if any(h in path for h in _MEDIA_PATH_HINTS) else MAX_BODY_BYTES
+            if size > limit:
+                await JSONResponse({"detail": "That request is too large."}, status_code=413)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(BodySizeLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,

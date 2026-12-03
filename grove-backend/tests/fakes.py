@@ -13,6 +13,8 @@ def matches(doc, flt):
                 return False
             if "$in" in value and doc.get(key) not in value["$in"]:
                 return False
+            if "$nin" in value and doc.get(key) in value["$nin"]:
+                return False
             if "$gte" in value and not (doc.get(key) is not None and doc.get(key) >= value["$gte"]):
                 return False
         elif doc.get(key) != value:
@@ -39,12 +41,24 @@ class Cursor:
     async def to_list(self, n=None):
         return self.docs if n is None else self.docs[:n]
 
+    def __aiter__(self):
+        async def gen():
+            for d in self.docs:
+                yield d
+        return gen()
+
 
 def _set_path(doc, path, value):
     parts = path.split(".")
     for part in parts[:-1]:
         doc = doc.setdefault(part, {})
     doc[parts[-1]] = value
+
+
+class _Result:
+    def __init__(self, n):
+        self.matched_count = n
+        self.modified_count = n
 
 
 class Collection:
@@ -69,7 +83,7 @@ class Collection:
     async def update_one(self, flt, update):
         doc = await self.find_one(flt)
         if doc is None:
-            return
+            return _Result(0)
         for key, value in update.get("$set", {}).items():
             _set_path(doc, key, value)
         for key in update.get("$unset", {}):
@@ -84,6 +98,7 @@ class Collection:
             items = doc.setdefault(key, [])
             if value not in items:
                 items.append(value)
+        return _Result(1)
 
 
 class FakeDb:

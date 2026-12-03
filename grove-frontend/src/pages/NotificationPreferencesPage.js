@@ -30,7 +30,7 @@ const TOGGLE_GROUPS = [
     icon: Bell,
     desc: 'In-app alerts that land in your notification center.',
     keys: [
-      { key: 'push_care_due', label: 'Daily care check', help: 'One message that bundles every plant due for a check.' },
+      { key: 'push_care_due', label: 'Daily care check', help: 'One message that bundles every plant due for a check. It works best paired with a moment you already have, like your morning coffee or a Sunday.' },
       { key: 'push_care_overdue', label: 'Extra check-in nudges', help: 'A separate message when a plant has gone a while without a check. These plants are already in the daily care check.' },
       { key: 'push_swap_match', feature: 'community', label: 'Swap matches', help: 'When two groves align on plant wants.' },
       { key: 'push_swap_message', feature: 'community', label: 'Swap messages', help: 'New messages inside an active swap.' },

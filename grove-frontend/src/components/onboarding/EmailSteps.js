@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
 import { authAPI } from '@/lib/api';
+import { keepFreshSession } from '@/lib/session';
 import { useDialogA11y } from '@/lib/useDialogA11y';
 import { looksLikeEmail } from '@/lib/emailSuggest';
 import StepScreen from './StepScreen';
@@ -89,7 +90,8 @@ export function CheckEmailStep({ onBack, onConfirmed, onLater }) {
     if (!looksLikeEmail(newEmail)) { setError('That email doesn’t look right. Check it and try again.'); return; }
     setBusy(true); setError('');
     try {
-      await authAPI.changeEmail(newEmail.trim());
+      const res = await authAPI.changeEmail(newEmail.trim());
+      keepFreshSession(res && res.data);
       await fetchUser();
       setChanging(false); setNewEmail(''); setNote('Sent to your new email.');
     } catch (err) {

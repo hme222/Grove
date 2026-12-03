@@ -5,10 +5,10 @@ export const CARDS = [
   {
     n: 1,
     header: "Card 1 of 5",
-    eyebrow: "Zero-effort consistency",
+    eyebrow: "Make it easy to remember",
     headline: "Don\u2019t rely on memory.",
     body:
-      "To build a consistent care routine, don&rsquo;t try to remember. Instead, <mark>stack</mark> your plant check onto an unbreakable habit you already do every single day.",
+      "A plant check is easier to keep up when it rides along with something you already do. <mark>Stack</mark> it onto a moment that is already part of your week.",
     cta: "I\u2019m ready to stack",
     icon: Repeat,
     accent: "from-grove-lime/15 via-grove-lime/10 to-grove-lime/10",
@@ -21,7 +21,7 @@ export const CARDS = [
     eyebrow: "The routine recipe",
     headline: "The habit-stack formula.",
     body:
-      "Use this one line as your template. Then repeat it out loud until it feels like yours: <mark>&ldquo;After I do [Existing Habit], I will [Check My Plant].&rdquo;</mark>",
+      "Use this one line as your template, and say it out loud once so it sounds like yours: <mark>&ldquo;After I [something I already do], I will [check my plants].&rdquo;</mark>",
     cta: "Got the recipe",
     icon: LinkIcon,
     accent: "from-grove-lime/15 via-grove-lime/10 to-grove-lime/10",
@@ -31,10 +31,10 @@ export const CARDS = [
   {
     n: 3,
     header: "Card 3 of 5",
-    eyebrow: "The morning grind",
-    headline: "Coffee grinder \u2192 Monstera.",
+    eyebrow: "Pick a day you have time",
+    headline: "Sunday \u2192 every plant.",
     body:
-      "&ldquo;Right after I grind my morning coffee, I will look at my Monstera&rsquo;s leaves.&rdquo; It takes <mark>8 seconds</mark> and the smell of coffee becomes your daily cue.",
+      "&ldquo;After my Sunday morning coffee, I will walk past my plants and look at each one.&rdquo; Choose a day when you have <mark>free time</mark>, so the check never feels squeezed in. A quick look is enough. If the soil is dry, water it. If not, you are done.",
     cta: "Love this one",
     icon: Coffee,
     accent: "from-grove-lime/15 via-grove-lime/10 to-grove-lime/10",
@@ -57,10 +57,10 @@ export const CARDS = [
   {
     n: 5,
     header: "Card 5 of 5",
-    eyebrow: "60-second action",
-    headline: "Pick your anchor habit.",
+    eyebrow: "Start small",
+    headline: "Pick your moment.",
     body:
-      "Identify one daily habit you never skip, like brushing teeth, making coffee, or feeding the cat. Pair your plant check with it right now.",
+      "Choose one moment you already have, like Sunday morning or feeding the cat. Start with one plant if that is easier, then add the rest. <mark>If you miss your moment, check when you remember and carry on.</mark> No guilt, and no double work.",
     cta: "Create My Habit Reminder",
     icon: Bell,
     accent: "from-grove-lime/15 via-grove-lime/10 to-grove-lime/10",

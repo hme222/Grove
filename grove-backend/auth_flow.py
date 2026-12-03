@@ -20,6 +20,7 @@ import logging
 import os
 import secrets
 import smtplib
+import ssl
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Optional, Tuple
@@ -152,6 +153,36 @@ def _reset_message(to: str, link: str) -> EmailMessage:
     return msg
 
 
+def _smtp_send(host: str, msg: EmailMessage) -> None:
+    """Send over a connection that checks the server's certificate. These messages carry login links, so a
+    connection that isn't verified or encrypted is refused rather than used: port 465 is TLS from the start,
+    any other port except 25 is upgraded with STARTTLS, and port 25 (no encryption) never carries a password
+    and is not used at all in production."""
+    port = int(os.environ.get("EMAIL_SMTP_PORT", "587"))
+    user = os.environ.get("EMAIL_SMTP_USER")
+    password = os.environ.get("EMAIL_SMTP_PASSWORD")
+    context = ssl.create_default_context()
+    if port == 25:
+        if user and password:
+            raise RuntimeError("Refusing to send a password over unencrypted SMTP (port 25). Use 587 or 465.")
+        if os.environ.get("APP_ENV", "").strip().lower() == "production":
+            raise RuntimeError("Unencrypted SMTP (port 25) is not used in production. Use 587 or 465.")
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as smtp:
+            if user and password:
+                smtp.login(user, password)
+            smtp.send_message(msg)
+        return
+    with smtplib.SMTP(host, port, timeout=15) as smtp:
+        smtp.ehlo()
+        if port != 25:
+            smtp.starttls(context=context)
+            smtp.ehlo()
+        if user and password:
+            smtp.login(user, password)
+        smtp.send_message(msg)
+
+
 def _deliver(msg: EmailMessage, what: str, to: str, link: str) -> str:
     host = os.environ.get("EMAIL_SMTP_HOST", "").strip()
     if not host:
@@ -159,17 +190,7 @@ def _deliver(msg: EmailMessage, what: str, to: str, link: str) -> str:
             raise RuntimeError("EMAIL_SMTP_HOST is not set")
         logger.warning("%s link for %s (no sender configured): %s", what, to, link)
         return "logged"
-    port = int(os.environ.get("EMAIL_SMTP_PORT", "587"))
-    user = os.environ.get("EMAIL_SMTP_USER")
-    password = os.environ.get("EMAIL_SMTP_PASSWORD")
-    with smtplib.SMTP(host, port, timeout=15) as smtp:
-        smtp.ehlo()
-        if port != 25:
-            smtp.starttls()
-            smtp.ehlo()
-        if user and password:
-            smtp.login(user, password)
-        smtp.send_message(msg)
+    _smtp_send(host, msg)
     return "sent"
 
 
@@ -191,17 +212,7 @@ def send_confirmation_email(to: str, link: str) -> str:
             raise RuntimeError("EMAIL_VERIFICATION_ENABLED is on but EMAIL_SMTP_HOST is not set")
         logger.warning("Email confirmation link for %s (no sender configured): %s", to, link)
         return "logged"
-    port = int(os.environ.get("EMAIL_SMTP_PORT", "587"))
-    user = os.environ.get("EMAIL_SMTP_USER")
-    password = os.environ.get("EMAIL_SMTP_PASSWORD")
-    with smtplib.SMTP(host, port, timeout=15) as smtp:
-        smtp.ehlo()
-        if port != 25:
-            smtp.starttls()
-            smtp.ehlo()
-        if user and password:
-            smtp.login(user, password)
-        smtp.send_message(_message(to, link))
+    _smtp_send(host, _message(to, link))
     return "sent"
 
 

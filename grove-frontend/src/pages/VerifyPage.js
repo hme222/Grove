@@ -168,14 +168,14 @@ export default function VerifyPage() {
       setStep('success');
     } catch (e) {
       const detail = e?.response?.data?.detail;
-      toast.error((detail && typeof detail === 'object' && detail.message) || actionErrorMessage(e, 'finish verifying'));
+      toast.error((detail && typeof detail === 'object' && detail.message) || actionErrorMessage(e, 'sign the pact'));
     } finally {
       setSubmitting(false);
     }
   };
 
   if (loadFailed) {
-    return <LoadErrorPage title="Verify" what="verification" back={{ testId: 'verify-header-back' }} onRetry={() => setReloadKey((k) => k + 1)} />;
+    return <LoadErrorPage title="Community pact" what="the community pact" back={{ testId: 'verify-header-back' }} onRetry={() => setReloadKey((k) => k + 1)} />;
   }
 
   if (loading) {
@@ -192,7 +192,7 @@ export default function VerifyPage() {
 
   return (
     <div className="min-h-screen bg-grove-forest pb-24" data-testid="verify-page">
-      <PageHeader title="Verify" back={headerBack} />
+      <PageHeader title="Community pact" back={headerBack} />
       <div className="max-w-reading mx-auto px-5 pt-10">
         <ProgressDots step={step} />
 

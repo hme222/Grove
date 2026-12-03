@@ -26,3 +26,12 @@ def fresh_rate_limits():
     rate_limit.reset()
     yield
     rate_limit.reset()
+
+
+@pytest.fixture(autouse=True)
+def fresh_ai_reservations():
+    """Places held for AI calls that are on their way are kept in memory; every test starts with none."""
+    import entitlements
+    entitlements.reset_pending()
+    yield
+    entitlements.reset_pending()

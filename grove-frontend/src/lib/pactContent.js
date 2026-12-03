@@ -12,8 +12,8 @@ export const WELCOME_COPY = {
   heading: 'Welcome to FloraGrove swaps',
   body: [
     "Swaps are the heart of FloraGrove’s community. They’re how plants travel between people who’ll care for them — how a cutting from someone’s living room becomes a thriving plant in yours, with a story attached.",
-    'For swaps to work, the people doing them have to be real, honest, and committed to the plants and to each other. That’s what verification is for.',
-    "This will take about 3 minutes. Once you’re verified, you can swap anytime.",
+    'For swaps to work, the people doing them have to be real, honest, and committed to the plants and to each other. That’s what the community pact is for.',
+    "This will take about 3 minutes. Signing the community pact is one step toward swapping.",
   ],
   cta: 'Continue',
 };
@@ -114,20 +114,20 @@ export const PACT_SECTIONS = [
 
 export const FINAL_COPY = {
   heading: 'One last thing',
-  intro: 'By becoming a verified swapper, you’re saying:',
+  intro: 'By signing the community pact, you’re saying:',
   oath:
     "I’ll be honest, treat plants and people with care, ship responsibly, share what I know, and help keep this community a place worth being part of.",
   outro:
     "FloraGrove’s mission is to honor the science and the soul of growing things. Swaps are how that mission travels between us.",
-  ctaAgree: 'I agree — verify me',
+  ctaAgree: 'I agree — sign the pact',
   ctaDecline: 'Not yet',
 };
 
 export const SUCCESS_COPY = {
-  heading: "You’re verified",
+  heading: "You’ve signed the pact",
   body:
     'Welcome to the swappers. The first swap is the most exciting one — go find something to grow.',
   badgeLabel: 'Badge earned',
-  badgeName: 'Verified',
+  badgeName: 'Pact signed',
   cta: 'Browse swaps',
 };

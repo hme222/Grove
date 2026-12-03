@@ -27,6 +27,16 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
 
+def admin_flag(username: str) -> bool:
+    """Seeded accounts are not admins, except the demo panel account in a non-production environment.
+    SEED_ADMINS (comma separated usernames) changes that list; production never seeds an admin."""
+    if os.environ.get("APP_ENV", "").strip().lower() == "production":
+        return False
+    names = os.environ.get("SEED_ADMINS")
+    allowed = {n.strip() for n in (names if names is not None else "groveling").split(",") if n.strip()}
+    return username in allowed
+
+
 # Common test password
 def test_password() -> str:
     """The shared password for the seeded test accounts, from GROVE_TEST_PASSWORD (not stored in the repo)."""
@@ -187,7 +197,7 @@ async def seed_maya(db):
         "streak_public": True,
         "tier": "free",
         "onboarding_complete": True,
-        "is_admin": True,
+        "is_admin": admin_flag("mayagreens"),
         "is_florist": False,
         "first_care_celebrated": True,
         "first_session_banner_dismissed": True,
@@ -448,7 +458,7 @@ async def seed_james(db):
         "streak_public": True,
         "tier": "pro",
         "onboarding_complete": True,
-        "is_admin": True,
+        "is_admin": admin_flag("rootsandstems"),
         "is_florist": False,
         "first_care_celebrated": True,
         "first_session_banner_dismissed": True,
@@ -807,7 +817,7 @@ async def seed_clare(db):
         "streak_public": False,
         "tier": "florist_pro",
         "onboarding_complete": True,
-        "is_admin": True,
+        "is_admin": admin_flag("clarenolan_studio"),
         "is_florist": True,
         "studio_name": "Clare Nolan Studio",
         "studio_location": "East London",
@@ -1155,7 +1165,7 @@ async def seed_groveling(db):
         "streak_public": True,
         "tier": "free",
         "onboarding_complete": False,
-        "is_admin": True,
+        "is_admin": admin_flag("groveling"),
         "is_florist": False,
         "studio_name": "",
         "studio_location": "",

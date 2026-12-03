@@ -10,8 +10,8 @@ Run from grove-backend with the usual .env plus a NEW GROVE_TEST_PASSWORD (at le
 
 --keep-admin NAME[,NAME]   usernames that stay admin when --revoke-admin is used (default: groveling, so the demo panel still works).
 
-It never prints the password. Existing sessions stop working at their next refresh because refresh tokens are signed against
-the user record only if you also rotate JWT_SECRET; to force every session out, change JWT_SECRET on the server as well.
+It never prints the password. Rotating also raises each account's token_version, so every session opened with the old
+password (access and refresh tokens) stops working straight away; there is no need to change JWT_SECRET for that.
 """
 import argparse
 import asyncio
@@ -28,6 +28,14 @@ from passlib.context import CryptContext
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 TEST_EMAIL = re.compile(r"(\.testing@grove\.app|^test@grove\.app)$")
+
+
+def build_update(user, new_hash, revoke_admin, keep):
+    """The database update for one account: new password, sessions ended, and admin dropped when asked."""
+    changes = {"password_hash": new_hash}
+    if revoke_admin and user.get("is_admin") and user.get("username") not in keep:
+        changes["is_admin"] = False
+    return {"$set": changes, "$inc": {"token_version": 1}}
 
 
 async def main(apply, revoke_admin, keep):
@@ -50,10 +58,7 @@ async def main(apply, revoke_admin, keep):
         print(f"\n{len(users)} accounts. Dry run only; re-run with --apply to write.")
         return
     for u in users:
-        update = {"password_hash": new_hash}
-        if revoke_admin and u.get("is_admin") and u.get("username") not in keep:
-            update["is_admin"] = False
-        result = await db.users.update_one({"id": u["id"]}, {"$set": update})
+        result = await db.users.update_one({"id": u["id"]}, build_update(u, new_hash, revoke_admin, keep))
         print(f"{u['email']}: matched {result.matched_count}, modified {result.modified_count}")
 
 
