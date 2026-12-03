@@ -25,6 +25,8 @@ The API (`grove-backend`) needs a host that keeps a Python server running. The a
 13. Limits that are my choices, not decided: 60 photo uploads per account per 10 minutes, 1,000 stored photos per account, request bodies over 2 MB refused (14 MB for photo routes). They live in `rate_limit.py` (`UPLOAD_USER`) and `server.py` (`MAX_STORED_FILES_PER_USER`, `MAX_BODY_BYTES`, `MAX_MEDIA_BODY_BYTES`). The body limit reads the declared size; also set a limit at the proxy.
 14. The web apps send security headers from `vercel.json`. The Content-Security-Policy is **Report-Only** on purpose: it shows what a strict policy would block without breaking anything. Watch the browser console on the live site, tighten the policy, then rename the header to `Content-Security-Policy`.
 
+15. Landing waitlist: the landing page relays signups to this API instead of writing to the database itself. Set `LANDING_SHARED_SECRET` here and the same value in the landing project's Vercel settings (see `grove-landing/README.md`). Without it the backend ignores the visitor address the landing function sends, and all landing signups share one per-address limit (10 an hour).
+
 ## Connect the frontend
 
 In the Vercel project for `grove-frontend`, set `REACT_APP_BACKEND_URL` to the API's public address (no trailing slash), then redeploy the frontend. Create-React-App reads it at build time, so a change needs a new build.
@@ -33,7 +35,7 @@ The frontend's feature switches are also read at build time and are all off unle
 
 ## Atlas
 
-Network Access must allow Render. It has no fixed address on the free plan, so `0.0.0.0/0` is needed, which the landing page already uses.
+Network Access must allow Render. It has no fixed address on the free plan, so `0.0.0.0/0` is needed. The landing page no longer connects to the database, so only the API needs this.
 
 ## Free plan limits
 

@@ -138,14 +138,17 @@ footer{padding:24px 0 32px;font-size:14px;color:var(--lichen);text-align:center}
 (function(){
   var form=document.getElementById('wl-form'),email=document.getElementById('wl-email'),btn=document.getElementById('wl-btn'),note=document.getElementById('wl-note');
   function say(t,err){note.textContent=t;note.className='note'+(err?' err':'')}
+  // The server behind the form sleeps when idle; this wakes it while the visitor is still typing.
+  try{fetch('/api/waitlist')}catch(_){}
   form.addEventListener('submit',function(e){
     e.preventDefault();
     var v=email.value.trim();
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){say("That email doesn't look quite right.",true);email.focus();return}
     btn.disabled=true;
     fetch('/api/waitlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:v})})
-      .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})
+      .then(function(r){return r.json().then(function(j){return{ok:r.ok,status:r.status,j:j}})})
       .then(function(r){
+        if(r.status===429){btn.disabled=false;say("That's a lot of tries from one place. Please try again in a little while.",true);return}
         if(!r.ok)throw new Error(r.j&&r.j.error||'fail');
         form.hidden=true;say("You're on the list. We'll write to "+v+" when FloraGrove opens.");
       })

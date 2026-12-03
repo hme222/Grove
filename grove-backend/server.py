@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import hmac
 import logging
 import re
 import uuid
@@ -6370,8 +6371,22 @@ class WaitlistBetaInput(BaseModel):
     beta: bool
 
 
-@api_router.post("/waitlist", dependencies=[Depends(rate_limit.by_ip("waitlist", rate_limit.WAITLIST_IP))])
-async def join_waitlist(input: WaitlistJoinInput):
+def _waitlist_caller(request: Request) -> str:
+    """Who to count a signup against. The landing page sends signups through its own server function, so the backend
+    sees that function's address for every visitor. When the request carries the shared secret (LANDING_SHARED_SECRET
+    on both sides), the visitor address the function reports is used. Without the secret the header is ignored, so
+    nobody can pick their own bucket."""
+    secret = os.environ.get("LANDING_SHARED_SECRET", "")
+    given = request.headers.get("x-landing-key", "")
+    visitor = request.headers.get("x-visitor-ip", "").strip()[:64]
+    if secret and visitor and hmac.compare_digest(given.encode(), secret.encode()):
+        return visitor
+    return rate_limit.client_ip(request)
+
+
+@api_router.post("/waitlist")
+async def join_waitlist(input: WaitlistJoinInput, request: Request):
+    rate_limit.check(f"waitlist:ip:{_waitlist_caller(request)}", rate_limit.WAITLIST_IP)
     email = str(input.email).strip().lower()
     existing = await db.waitlist.find_one({"email": email}, {"_id": 0})
     if existing:

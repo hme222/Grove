@@ -2,7 +2,7 @@
   "name": "grove-landing",
   "private": true,
   "version": "0.1.0",
-  "dependencies": {
-    "mongodb": "^6.9.0"
+  "scripts": {
+    "test": "node --test test/waitlist.test.js"
   }
 }
