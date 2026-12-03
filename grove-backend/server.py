@@ -931,9 +931,18 @@ async def sso_sign_in(provider: str, body: SSOBody):
     identity_key = f"sso_{provider}_sub"
     user = await db.users.find_one({identity_key: claims["sub"]})
     if not user and claims["email"] and claims["email_verified"]:
-        # Same person, same verified address: sign them in to the account they already have.
         user = await _find_user_by_email(claims["email"])
+        if user and user.get("email_confirmed") is not True:
+            # Someone may have signed up with this address and a password of their own without ever owning the inbox,
+            # so the provider's word is not enough to hand over that account. Never link it, and don't make a second
+            # account with the same address either.
+            security_log.event("auth.sso.link_refused", logging.WARNING, provider=provider, user_id=user["id"])
+            raise HTTPException(status_code=409, detail={
+                "code": "sso_account_exists",
+                "message": "That email already has a FloraGrove account. Sign in with your email and password instead.",
+            })
         if user:
+            # Same person, same verified address, and an address that was confirmed: sign them in to their account.
             await db.users.update_one({"id": user["id"]}, {"$set": {identity_key: claims["sub"]}})
     is_new = False
     if not user:
@@ -1955,6 +1964,8 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
     cards = []
     for p in raw:
         owner = await db.users.find_one({"id": p['user_id']}, {"_id": 0})
+        if (owner or {}).get('collection_public') is False:
+            continue  # their collection is private: listed plants aren't shown while that is off
         cards.append({
             "plant_id": p.get('id'),
             "common_name": p.get('common_name', ''),
@@ -1962,7 +1973,7 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
             "nickname": p.get('nickname', ''),
             "photo_url": p.get('photo_url', ''),
             "owner_username": (owner or {}).get('username', ''),
-            "owner_display_name": (owner or {}).get('display_name', ''),
+            "owner_display_name": _shown(owner, 'display_name', current_user['user_id']),
             # Location shows only when the owner chose to share it for swaps (off by default).
             "owner_location": (owner or {}).get('location', '') if (owner or {}).get('share_location_for_swap') is True else '',
             # Pre-testing diagnostic: surface verified flags so the swap
@@ -2788,8 +2799,11 @@ async def _may_read_file(path: str, viewer_id: str) -> bool:
     if await db.bouquets.find_one({"photo_url": path}):  # the shared bouquet page is public
         return True
     # The cover photo of a plant its owner listed for swap, which is what the swap deck shows.
-    if await db.plants.find_one({"photo_url": path, "offered_for_swap": True, "is_archived": {"$ne": True}}):
-        return True
+    listed = await db.plants.find_one({"photo_url": path, "offered_for_swap": True, "is_archived": {"$ne": True}})
+    if listed:
+        owner = await db.users.find_one({"id": listed.get('user_id')}) or {}
+        if owner.get('collection_public') is not False:
+            return True
     post = await db.posts.find_one({"photo_url": path})
     if post and await _can_see_post(post, viewer_id):
         return True
@@ -4073,8 +4087,8 @@ async def get_feed(current_user: dict = Depends(get_current_user), page: int = Q
         user = await db.users.find_one({"id": post['user_id']})
         post_data = serialize_doc(post)
         post_data['username'] = user.get('username', 'Unknown') if user else 'Unknown'
-        post_data['display_name'] = user.get('display_name', '') if user else ''
-        post_data['avatar_url'] = user.get('avatar_url', '') if user else ''
+        post_data['display_name'] = _shown(user, 'display_name', current_user['user_id'])
+        post_data['avatar_url'] = _shown(user, 'avatar_url', current_user['user_id'])
         # Pre-testing diagnostic: surface verified flags so the FeedPage
         # can render the Verified Pro checkmark next to the author's name
         # when the user has both flags set.
@@ -4139,7 +4153,7 @@ async def get_post(post_id: str, current_user: dict = Depends(get_current_user))
     user = await db.users.find_one({"id": post['user_id']})
     result = serialize_doc(post)
     result['username'] = user.get('username', '') if user else ''
-    result['display_name'] = user.get('display_name', '') if user else ''
+    result['display_name'] = _shown(user, 'display_name', current_user['user_id'])
     return result
 
 @api_router.delete("/posts/{post_id}")
@@ -4299,7 +4313,7 @@ async def get_comments(post_id: str, current_user: dict = Depends(get_current_us
         user = await db.users.find_one({"id": c['user_id']})
         comment_data = serialize_doc(c)
         comment_data['username'] = user.get('username', '') if user else ''
-        comment_data['display_name'] = user.get('display_name', '') if user else ''
+        comment_data['display_name'] = _shown(user, 'display_name', current_user['user_id'])
         enriched.append(comment_data)
     return enriched
 
@@ -4332,7 +4346,7 @@ async def create_comment(post_id: str, input: CommentCreate, current_user: dict 
     )
     result = serialize_doc({k: v for k, v in comment.items() if k != '_id'})
     result['username'] = user.get('username', '') if user else ''
-    result['display_name'] = user.get('display_name', '') if user else ''
+    result['display_name'] = _shown(user, 'display_name', current_user['user_id'])
     # Phase 11C — community_engage mission
     await missions_mod.on_community_action(db, current_user['user_id'], 'comment')
     return result
@@ -4398,9 +4412,7 @@ async def discover_groves(current_user: dict = Depends(get_current_user)):
 
 @api_router.get("/groves/{grove_id}")
 async def get_grove(grove_id: str, current_user: dict = Depends(get_current_user)):
-    grove = await db.groves.find_one({"id": grove_id})
-    if not grove:
-        raise HTTPException(status_code=404, detail="Grove not found")
+    grove = await _grove_readable_or_404(grove_id, current_user['user_id'])  # a private grove isn't visible to non-members
     member_count = await db.grove_members.count_documents({"grove_id": grove_id})
     membership = await db.grove_members.find_one({"grove_id": grove_id, "user_id": current_user['user_id']})
     result = serialize_doc(grove)
@@ -4409,11 +4421,48 @@ async def get_grove(grove_id: str, current_user: dict = Depends(get_current_user
     result['is_member'] = membership is not None
     return result
 
+GROVE_INVITE_DAYS = 7
+
+
+class GroveJoinBody(BaseModel):
+    invite_code: Optional[str] = Field(None, max_length=80)
+
+
+@api_router.post("/groves/{grove_id}/invites")
+async def create_grove_invite(grove_id: str, current_user: dict = Depends(get_current_user)):
+    """An admin of a grove makes a single-use code that lets one person join it, good for a week. Only a hash of the
+    code is kept, so it is shown here once."""
+    await _grove_readable_or_404(grove_id, current_user['user_id'])
+    me = await db.grove_members.find_one({"grove_id": grove_id, "user_id": current_user['user_id']})
+    if not me or me.get('role') != 'admin':
+        raise HTTPException(status_code=403, detail="Only a grove admin can invite people.")
+    code = secrets.token_urlsafe(12)
+    now = datetime.now(timezone.utc)
+    await db.grove_invites.insert_one({
+        "id": str(uuid.uuid4()), "grove_id": grove_id, "code_hash": auth_flow.hash_token(code),
+        "created_by": current_user['user_id'], "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(days=GROVE_INVITE_DAYS)).isoformat(), "used_at": None,
+    })
+    return {"invite_code": code, "expires_in_days": GROVE_INVITE_DAYS}
+
+
 @api_router.post("/groves/{grove_id}/join")
-async def join_grove(grove_id: str, current_user: dict = Depends(get_current_user)):
+async def join_grove(grove_id: str, body: Optional[GroveJoinBody] = None, current_user: dict = Depends(get_current_user)):
     grove = await db.groves.find_one({"id": grove_id})
     if not grove:
         raise HTTPException(status_code=404, detail="Grove not found")
+    if grove.get('is_private'):
+        # A private grove is joined by invite only. Anything else is answered as "not found", so a guess learns nothing.
+        code = (body.invite_code if body else None) or ""
+        invite = await db.grove_invites.find_one({"grove_id": grove_id, "code_hash": auth_flow.hash_token(code), "used_at": None}) if code else None
+        if not invite or auth_flow.is_expired(invite.get('expires_at')):
+            raise HTTPException(status_code=404, detail="Grove not found")
+        used = await db.grove_invites.update_one(
+            {"id": invite['id'], "used_at": None},
+            {"$set": {"used_at": datetime.now(timezone.utc).isoformat(), "used_by": current_user['user_id']}},
+        )
+        if getattr(used, "matched_count", 1) == 0:
+            raise HTTPException(status_code=404, detail="Grove not found")
     existing = await db.grove_members.find_one({"grove_id": grove_id, "user_id": current_user['user_id']})
     if existing:
         raise HTTPException(status_code=400, detail="Already a member")
@@ -4444,8 +4493,8 @@ async def get_grove_members(grove_id: str, current_user: dict = Depends(get_curr
             result.append({
                 "user_id": m['user_id'],
                 "username": user.get('username', ''),
-                "display_name": user.get('display_name', ''),
-                "avatar_url": user.get('avatar_url', ''),
+                "display_name": _shown(user, 'display_name', current_user['user_id']),
+                "avatar_url": _shown(user, 'avatar_url', current_user['user_id']),
                 "role": m.get('role', 'member'),
                 "joined_at": m.get('joined_at'),
                 # Pre-testing diagnostic: surface verified flags so the
@@ -4469,7 +4518,7 @@ async def get_grove_feed(grove_id: str, current_user: dict = Depends(get_current
         user = await db.users.find_one({"id": post['user_id']})
         post_data = serialize_doc(post)
         post_data['username'] = user.get('username', '') if user else ''
-        post_data['display_name'] = user.get('display_name', '') if user else ''
+        post_data['display_name'] = _shown(user, 'display_name', current_user['user_id'])
         # Pre-testing diagnostic: surface verified flags for Grove feed.
         post_data['verified_user'] = bool(user.get('verified_user')) if user else False
         post_data['verified_by_admin'] = bool(user.get('verified_by_admin')) if user else False
@@ -4517,14 +4566,14 @@ async def _require_grove_membership(grove_id: str, user_id: str) -> dict:
     return {"grove": grove, "membership": membership}
 
 
-async def _hydrate_message(msg: dict) -> dict:
+async def _hydrate_message(msg: dict, viewer_id: Optional[str] = None) -> dict:
     """Attach author display fields. Soft-deleted messages still hydrate so
     UIs can show a tombstone, but we strip body/photo to avoid leaking content."""
     user = await db.users.find_one({"id": msg.get("user_id")}) if msg.get("user_id") else None
     out = serialize_doc(msg)
     out["author_username"] = (user or {}).get("username", "")
-    out["author_display_name"] = (user or {}).get("display_name", "")
-    out["author_avatar_url"] = (user or {}).get("avatar_url", "")
+    out["author_display_name"] = _shown(user, "display_name", viewer_id)
+    out["author_avatar_url"] = _shown(user, "avatar_url", viewer_id)
     if out.get("is_deleted"):
         out["body"] = ""
         out["photo_path"] = None
@@ -4564,7 +4613,7 @@ async def list_grove_messages(
         cursor = db.grove_messages.find(query).sort("created_at", -1).limit(limit)
         rows = await cursor.to_list(limit)
         rows.reverse()
-    items = [await _hydrate_message(r) for r in rows]
+    items = [await _hydrate_message(r, current_user["user_id"]) for r in rows]
     # Server-side hint for the next poll cursor — clients should use the last
     # `created_at` in the returned list, but we return it explicitly so empty
     # poll responses can still echo back the same cursor without bookkeeping.
@@ -4615,7 +4664,7 @@ async def create_grove_message(
         await check_and_award_badges(current_user["user_id"])
     except Exception:
         pass
-    return await _hydrate_message(msg)
+    return await _hydrate_message(msg, current_user["user_id"])
 
 
 @api_router.patch("/groves/{grove_id}/messages/{message_id}")
@@ -4647,7 +4696,7 @@ async def edit_grove_message(
         {"$set": {"body": new_body, "edited": True, "updated_at": now_iso}},
     )
     msg = await db.grove_messages.find_one({"id": message_id})
-    return await _hydrate_message(msg)
+    return await _hydrate_message(msg, current_user["user_id"])
 
 
 @api_router.delete("/groves/{grove_id}/messages/{message_id}")
@@ -5928,6 +5977,50 @@ async def admin_verify_user(
     user = await db.users.find_one({"id": user_id})
     return serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
 
+def _shown(user: Optional[dict], field: str, viewer_id: Optional[str] = None) -> str:
+    """A display name or avatar as another person may see it. Only people who made their profile public show them;
+    everyone else is just a username. A person always sees their own."""
+    if not user:
+        return ""
+    if viewer_id and user.get("id") == viewer_id:
+        return user.get(field, "") or ""
+    return (user.get(field, "") or "") if user.get("profile_public") is True else ""
+
+
+PUBLIC_USER_FIELDS = ("id", "username", "display_name", "avatar_url", "verified_user", "verified_by_admin")
+PUBLIC_PLANT_FIELDS = ("id", "common_name", "latin_name", "nickname", "photo_url")
+
+
+def _public_user(user: Optional[dict], viewer_id: Optional[str] = None) -> Optional[dict]:
+    """What another person may see of an account: a username, a name and avatar if they made their profile public,
+    and a badge. Never email, phone, postcode or internal flags."""
+    if not user:
+        return None
+    out = {f: user.get(f, "" if f in ("username", "display_name", "avatar_url") else (False if f.startswith("verified") else None))
+           for f in PUBLIC_USER_FIELDS}
+    out["display_name"] = _shown(user, "display_name", viewer_id)
+    out["avatar_url"] = _shown(user, "avatar_url", viewer_id)
+    return out
+
+
+def _public_plant(plant: Optional[dict]) -> Optional[dict]:
+    """What another person may see of a plant: its names and cover photo, not notes, room or the photo gallery."""
+    if not plant:
+        return None
+    return {f: plant.get(f, "") for f in PUBLIC_PLANT_FIELDS}
+
+
+async def _require_swap_eligible(user_id: str):
+    """The swap rules (account age, Pro, community pact) hold on the server, not only in the app."""
+    user = await db.users.find_one({"id": user_id})
+    result = _swap_eligibility(user)
+    if not result["eligible"]:
+        raise HTTPException(status_code=403, detail={
+            "code": "swap_not_eligible", "missing": result["missing"], "reasons": result["reasons"],
+            "message": "Swaps aren't open to this account yet.",
+        })
+
+
 # Phase 14C — Swap-eligibility helper. Three conditions all true:
 # (1) account ≥ 90 days old, (2) pro_active, (3) is_verified.
 def _swap_eligibility(user: dict) -> dict:
@@ -5947,7 +6040,7 @@ def _swap_eligibility(user: dict) -> dict:
         missing.append("account_age")
         reasons.append(f"Account is {int(age_days)} days old. Swaps unlock at 90 days.")
     # 2. Pro
-    if not user.get('pro_active'):
+    if not (user.get('pro_active') or entitlements.is_pro(user)):
         missing.append("pro")
         reasons.append("Active Pro subscription required.")
     # 3. Verified
@@ -5959,7 +6052,7 @@ def _swap_eligibility(user: dict) -> dict:
         "missing": missing,
         "reasons": reasons,
         "account_age_days": int(age_days),
-        "pro_active": bool(user.get('pro_active')),
+        "pro_active": bool(user.get('pro_active') or entitlements.is_pro(user)),
         "is_verified": bool(user.get('is_verified')),
     }
 
@@ -5981,8 +6074,9 @@ async def express_swap_interest(input: SwapInterestInput, current_user: dict = D
     """Swipe right — express interest in another user's plant."""
     user_id = current_user['user_id']
     await require_can_take_part(user_id)
-    # Verify the plant exists and belongs to someone else
-    plant = await db.plants.find_one({"id": input.plant_id, "is_archived": {"$ne": True}})
+    await _require_swap_eligible(user_id)
+    # Verify the plant exists, belongs to someone else and was listed for swap by its owner
+    plant = await db.plants.find_one({"id": input.plant_id, "is_archived": {"$ne": True}, "offered_for_swap": True})
     if not plant:
         raise HTTPException(status_code=404, detail="Plant not found")
     if plant['user_id'] == user_id:
@@ -6079,7 +6173,7 @@ async def get_swap_matches(current_user: dict = Depends(get_current_user)):
     result = []
     for m in matches:
         other_id = m['user_b'] if m['user_a'] == user_id else m['user_a']
-        other_user = await db.users.find_one({"id": other_id}, {"_id": 0, "password_hash": 0})
+        other_user = await db.users.find_one({"id": other_id})
         # Get the plants involved
         my_plant_id = m.get('plant_a') if m['user_a'] == user_id else m.get('plant_b')
         their_plant_id = m.get('plant_b') if m['user_a'] == user_id else m.get('plant_a')
@@ -6091,9 +6185,9 @@ async def get_swap_matches(current_user: dict = Depends(get_current_user)):
         })
         result.append({
             "match": serialize_doc(m),
-            "other_user": serialize_doc(other_user) if other_user else None,
+            "other_user": _public_user(other_user, user_id),
             "my_plant": serialize_doc(my_plant) if my_plant else None,
-            "their_plant": serialize_doc(their_plant) if their_plant else None,
+            "their_plant": _public_plant(their_plant),
             "unread_messages": unread,
         })
     return {"matches": result}
@@ -6110,7 +6204,7 @@ async def get_swap_detail(swap_id: str, current_user: dict = Depends(get_current
     if not swap:
         raise HTTPException(status_code=404, detail="Swap not found")
     other_id = swap['user_b'] if swap['user_a'] == user_id else swap['user_a']
-    other_user = await db.users.find_one({"id": other_id}, {"_id": 0, "password_hash": 0})
+    other_user = await db.users.find_one({"id": other_id})
     messages = await db.swap_messages.find({"swap_id": swap_id}).sort("created_at", 1).to_list(200)
     # Mark their messages as read
     await db.swap_messages.update_many(
@@ -6119,7 +6213,7 @@ async def get_swap_detail(swap_id: str, current_user: dict = Depends(get_current
     )
     return {
         "swap": serialize_doc(swap),
-        "other_user": serialize_doc(other_user) if other_user else None,
+        "other_user": _public_user(other_user, user_id),
         "messages": [serialize_doc(msg) for msg in messages],
     }
 
@@ -6132,6 +6226,7 @@ class SwapMessageInput(BaseModel):
 async def send_swap_message(swap_id: str, input: SwapMessageInput, current_user: dict = Depends(get_current_user)):
     """Send a message within a swap conversation."""
     user_id = current_user['user_id']
+    await _require_swap_eligible(user_id)
     swap = await db.swaps.find_one({
         "id": swap_id,
         "$or": [{"user_a": user_id}, {"user_b": user_id}],
@@ -6172,6 +6267,7 @@ async def send_swap_message(swap_id: str, input: SwapMessageInput, current_user:
 async def confirm_swap(swap_id: str, current_user: dict = Depends(get_current_user)):
     """Both users must confirm to complete a swap."""
     user_id = current_user['user_id']
+    await _require_swap_eligible(user_id)
     swap = await db.swaps.find_one({
         "id": swap_id,
         "$or": [{"user_a": user_id}, {"user_b": user_id}],
@@ -6253,11 +6349,11 @@ async def get_received_interests(current_user: dict = Depends(get_current_user))
     }).sort("created_at", -1).to_list(100)
     result = []
     for i in interests:
-        user_doc = await db.users.find_one({"id": i['user_id']}, {"_id": 0, "password_hash": 0})
+        user_doc = await db.users.find_one({"id": i['user_id']})
         plant_doc = await db.plants.find_one({"id": i['plant_id']}, {"_id": 0})
         result.append({
             "interest": serialize_doc(i),
-            "user": serialize_doc(user_doc) if user_doc else None,
+            "user": _public_user(user_doc, current_user['user_id']),
             "plant": serialize_doc(plant_doc) if plant_doc else None,
         })
     return {"interests": result}

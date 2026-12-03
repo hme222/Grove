@@ -9,7 +9,7 @@ const NEVER_SHOWN = new Set([401, 404, 405]);
 export function refusalFrom(err) {
   const response = err && err.response;
   const detail = response && response.data && response.data.detail;
-  if (response && (response.status === 402 || response.status === 429) && detail && typeof detail === 'object'
+  if (response && [402, 403, 409, 429].includes(response.status) && detail && typeof detail === 'object'
     && typeof detail.code === 'string' && typeof detail.message === 'string') {
     return { code: detail.code, message: detail.message };
   }

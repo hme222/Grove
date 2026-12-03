@@ -36,6 +36,11 @@ describe('refusals the server words itself (402 and 429)', () => {
     expect(refusalFrom(refusal(429, 'fair_use_daily', 'Slow down.'))).toEqual({ code: 'fair_use_daily', message: 'Slow down.' });
   });
 
+  test('it also reads a 403 or 409 the server words itself (swaps not open yet, an account that already exists)', () => {
+    expect(refusalFrom(refusal(409, 'sso_account_exists', 'Sign in with your password.'))).toEqual({ code: 'sso_account_exists', message: 'Sign in with your password.' });
+    expect(refusalFrom(refusal(403, 'swap_not_eligible', 'Not open yet.'))).toEqual({ code: 'swap_not_eligible', message: 'Not open yet.' });
+  });
+
   test('it ignores anything else: other statuses, string details, missing fields, no response', () => {
     expect(refusalFrom(refusal(400, 'x', 'y'))).toBeNull();
     expect(refusalFrom({ response: { status: 402, data: { detail: 'Plain string' } } })).toBeNull();

@@ -5,6 +5,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { AppLink } from '@/components/AppLink';
 import { useAuth } from '@/contexts/AuthContext';
 import { authAPI } from '@/lib/api';
+import { refusalFrom } from '@/lib/errors';
 import { saveErrorMessage } from '@/lib/errors';
 import { getProviderToken, CANCELLED } from '@/lib/sso';
 import { looksLikeEmail, suggestEmail, nameFromEmail } from '@/lib/emailSuggest';
@@ -74,7 +75,8 @@ export default function AccountStep({ config, onBack, onDone }) {
     } catch (err) {
       if (!(err && err.message === CANCELLED)) {
         const detail = err.response && err.response.data && err.response.data.detail;
-        setErrors({ form: typeof detail === 'string' ? detail : 'We couldn’t sign you in that way. Try again, or use your email.' });
+        const refusal = refusalFrom(err); // e.g. "That email already has a FloraGrove account. Sign in with your password."
+        setErrors({ form: refusal ? refusal.message : typeof detail === 'string' ? detail : 'We couldn’t sign you in that way. Try again, or use your email.' });
       }
       setSsoBusy('');
     }

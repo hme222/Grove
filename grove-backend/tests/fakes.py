@@ -8,7 +8,10 @@ dotted keys such as `readiness_plant.steps.drainage` and `ai_usage.free_ids_used
 
 def matches(doc, flt):
     for key, value in flt.items():
-        if isinstance(value, dict):
+        if key == "$or":
+            if not any(matches(doc, sub) for sub in value):
+                return False
+        elif isinstance(value, dict):
             if "$ne" in value and doc.get(key) == value["$ne"]:
                 return False
             if "$in" in value and doc.get(key) not in value["$in"]:
@@ -16,6 +19,8 @@ def matches(doc, flt):
             if "$nin" in value and doc.get(key) in value["$nin"]:
                 return False
             if "$gte" in value and not (doc.get(key) is not None and doc.get(key) >= value["$gte"]):
+                return False
+            if "$gt" in value and not (doc.get(key) is not None and doc.get(key) > value["$gt"]):
                 return False
         elif doc.get(key) != value:
             return False
@@ -76,6 +81,11 @@ class Collection:
 
     def find(self, flt=None, projection=None):
         return Cursor(d for d in self.docs if matches(d, flt or {}))
+
+    async def update_many(self, flt, update):
+        for doc in [d for d in self.docs if matches(d, flt)]:
+            for key, value in update.get("$set", {}).items():
+                _set_path(doc, key, value)
 
     async def count_documents(self, flt):
         return sum(1 for d in self.docs if matches(d, flt))

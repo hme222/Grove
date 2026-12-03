@@ -43,6 +43,6 @@ Free web services sleep after 15 minutes without traffic, and the first request 
 
 ## Not tested yet
 
-`requirements.txt` is pinned for a newer Python than the 3.9 used on the development machine. The first Render build is the first time it is installed on Python 3.12, so check the build log if it fails. The file was also trimmed (unused packages removed, dev tools moved to `requirements-dev.txt`, `anthropic` pinned), and that has not been installed on Python 3.12 either. To work on the backend locally, install `requirements-dev.txt`.
+The backend tests run on Python 3.9 on the development machine, and the first Render build is the first time `requirements.txt` is installed on Python 3.12, so check the build log if it fails. The tests have been running on FastAPI 0.128.8, Starlette 0.49.3, uvicorn 0.39.0, pymongo 4.17.0 and motor 3.7.1. `requirements.txt` used to pin older versions of these (FastAPI 0.110.1 with Starlette 0.37.2, which has known upload denial-of-service bugs), so production was not running what the tests ran. The pins now match the tested versions. To work on the backend locally, install `requirements-dev.txt`.
 
 Deploy the API and the frontend together: photo links now carry a short-lived file token (`?ft=`) instead of the sign-in token, so an older frontend build would show broken photos against the new API.

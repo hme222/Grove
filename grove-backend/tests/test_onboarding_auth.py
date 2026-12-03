@@ -339,11 +339,34 @@ def test_signing_in_again_finds_the_same_account(sso):
     assert len(sso.db.users.docs) == 1
 
 
-def test_a_verified_email_links_to_the_account_that_already_has_it(sso):
+def test_a_verified_email_links_to_a_confirmed_account_that_already_has_it(sso):
     existing = register(sso, email="ana@gmail.com")
+    sso.db.users.docs[0]["email_confirmed"] = True
     res = sso.post("/api/auth/sso/google", json={"id_token": "t"}).json()
     assert res["is_new"] is False
     assert res["user"]["id"] == existing["user"]["id"]
+    assert sso.db.users.docs[0]["sso_google_sub"] == "g-1"
+
+
+@pytest.mark.parametrize("flag", [False, None])
+def test_an_account_whose_email_was_never_confirmed_is_not_linked_by_email(sso, flag):
+    """Someone could have signed up with this address and a password of their own, so the provider's word that the
+    address is the visitor's is not enough to hand them that account."""
+    register(sso, email="ana@gmail.com")
+    if flag is False:
+        sso.db.users.docs[0]["email_confirmed"] = False
+    res = sso.post("/api/auth/sso/google", json={"id_token": "t"})
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "sso_account_exists"
+    assert "access_token" not in res.text
+    assert "sso_google_sub" not in sso.db.users.docs[0]
+    assert len(sso.db.users.docs) == 1  # and no second account was made with the same address
+
+
+def test_a_provider_that_was_linked_before_still_signs_in_whatever_the_flag(sso):
+    register(sso, email="ana@gmail.com")
+    sso.db.users.docs[0]["sso_google_sub"] = "g-1"
+    assert sso.post("/api/auth/sso/google", json={"id_token": "t"}).status_code == 200
 
 
 def test_an_unverified_provider_email_is_not_linked_or_used(sso):
