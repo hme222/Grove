@@ -6,10 +6,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { AlertCircle } from 'lucide-react';
 import PasswordField from '../components/PasswordField';
 import { FloraGroveWordmark } from '@/components/brand/FloraGroveWordmark';
+import { refusalFrom } from '../lib/errors';
 
 // Say what went wrong: a wrong password is the person's to fix, a dropped connection or a server fault is not.
 export function loginErrorMessage(err) {
   if (!err.response) return 'We couldn’t reach FloraGrove. Check your connection and try again.';
+  // Too many tries: the server's own words say to wait. Blaming the password here would be wrong, because the
+  // right password is refused too while the limit is on.
+  const refusal = refusalFrom(err);
+  if (refusal) return refusal.message;
   const detail = err.response.data && err.response.data.detail;
   if (err.response.status >= 500) return 'Something went wrong on our side. Try again in a moment.';
   return typeof detail === 'string' ? detail : 'That didn’t work. Check your email and password.';

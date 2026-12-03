@@ -17,6 +17,7 @@ server = pytest.importorskip("server", reason="server dependencies are not insta
 from fastapi.testclient import TestClient  # noqa: E402
 
 import auth_flow  # noqa: E402
+import rate_limit  # noqa: E402
 import hardiness_zones  # noqa: E402
 
 FLAGS = ("EMAIL_VERIFICATION_ENABLED", "SSO_GOOGLE_ENABLED", "SSO_APPLE_ENABLED", "GOOGLE_CLIENT_ID",
@@ -27,6 +28,11 @@ def _matches(doc, flt):
     for key, value in flt.items():
         if key == "$or":
             if not any(_matches(doc, sub) for sub in value):
+                return False
+        elif isinstance(value, dict) and "$regex" in value:
+            import re
+            flags = re.IGNORECASE if "i" in value.get("$options", "") else 0
+            if not re.search(value["$regex"], str(doc.get(key, "")), flags):
                 return False
         elif isinstance(value, dict) and "$ne" in value:
             if doc.get(key) == value["$ne"]:
@@ -560,3 +566,63 @@ def test_a_changed_email_is_stored_in_lowercase(verifying):
     res = verifying.post("/api/auth/email/change", json={"email": "New.Address@Example.com"})
     assert res.status_code == 200
     assert verifying.db.users.docs[0]["email"] == "new.address@example.com"
+
+
+# ---------------- review fixes: a legacy mixed-case account can't be squatted ----------------
+
+def legacy_user(api, email="Maya@X.com"):
+    api.db.users.docs.append({"id": "old", "username": "oldmaya", "email": email, "email_confirmed": True,
+                              "password_hash": server.hash_password("secret12")})
+
+
+def test_registering_the_lowercase_of_an_older_capitalized_account_is_refused(api):
+    legacy_user(api)
+    res = api.post("/api/auth/register", json={"email": "maya@x.com", "password": "secret12"})
+    assert res.status_code == 400
+    assert len(api.db.users.docs) == 1
+
+
+def test_changing_to_an_address_an_older_capitalized_account_has_is_refused(verifying):
+    legacy_user(verifying)
+    out = register(verifying, email="me@x.com")
+    sign_in_as(out["user"]["id"])
+    res = verifying.post("/api/auth/email/change", json={"email": "maya@x.com"})
+    assert res.status_code == 400
+
+
+def test_an_older_capitalized_account_signs_in_whatever_case_is_typed(api):
+    legacy_user(api)
+    assert api.post("/api/auth/login", json={"email": "maya@x.com", "password": "secret12"}).status_code == 200
+
+
+# ---------------- review fixes: who may change a confirmed address ----------------
+
+def settle(verifying, **changes):
+    out = register(verifying)
+    user = verifying.db.users.docs[0]
+    user.update(changes)
+    sign_in_as(out["user"]["id"])
+    return user
+
+
+def test_a_signed_in_with_apple_or_google_account_cannot_change_its_email_here(verifying):
+    user = settle(verifying, email_confirmed=True, password_hash=None)
+    res = verifying.post("/api/auth/email/change", json={"email": "thief@new.com", "current_password": "anything1"})
+    assert res.status_code == 403
+    assert user["email"] == "maya.r88@gmail.com"
+
+
+def test_an_older_account_with_no_confirmation_flag_still_needs_the_password(verifying):
+    user = settle(verifying)
+    user.pop("email_confirmed")
+    assert verifying.post("/api/auth/email/change", json={"email": "thief@new.com"}).status_code == 403
+    ok = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "secret12"})
+    assert ok.status_code == 200 and user["email"] == "maya@new.com"
+
+
+def test_guessing_the_password_through_email_change_is_limited(verifying):
+    settle(verifying, email_confirmed=True)
+    for _ in range(rate_limit.EMAIL_CHANGE_USER[0]):
+        assert verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "wrong1234"}).status_code == 403
+    res = verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "secret12"})
+    assert res.status_code == 429

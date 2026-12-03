@@ -69,7 +69,7 @@ export default function AccountStep({ config, onBack, onDone }) {
     try {
       const { idToken, name } = await getProviderToken(provider, sso[provider]);
       const res = await authAPI.sso(provider, { id_token: idToken, name });
-      acceptSession(res.data);
+      await acceptSession(res.data);
       onDone({ user: res.data.user, name: res.data.user.display_name, sso: true });
     } catch (err) {
       if (!(err && err.message === CANCELLED)) {

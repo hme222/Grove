@@ -18,7 +18,14 @@ class FakeCollection:
         self.docs = []
 
     def _match(self, flt):
-        return [d for d in self.docs if all(d.get(k) == v for k, v in flt.items())]
+        import re
+
+        def ok(d, k, v):
+            if isinstance(v, dict) and "$regex" in v:
+                flags = re.IGNORECASE if "i" in v.get("$options", "") else 0
+                return bool(re.search(v["$regex"], str(d.get(k, "")), flags))
+            return d.get(k) == v
+        return [d for d in self.docs if all(ok(d, k, v) for k, v in flt.items())]
 
     async def find_one(self, flt, projection=None):
         found = self._match(flt)
@@ -30,6 +37,8 @@ class FakeCollection:
     async def update_one(self, flt, update):
         for d in self._match(flt)[:1]:
             d.update(update.get("$set", {}))
+            for k, v in update.get("$inc", {}).items():
+                d[k] = d.get(k, 0) + v
 
     async def update_many(self, flt, update):
         for d in self._match(flt):
@@ -107,3 +116,10 @@ def test_a_reset_request_finds_the_account_whatever_case_was_typed(setup):
     db, sent, api = setup
     api.post("/api/auth/password/forgot", json={"email": " A@B.CO "})
     assert len(sent) == 1 and sent[0][0] == "a@b.co"
+
+
+def test_an_older_capitalized_account_can_reset_its_password(setup):
+    db, sent, api = setup
+    db.users.docs[0]["email"] = "A@B.co"
+    api.post("/api/auth/password/forgot", json={"email": "a@b.co"})
+    assert len(sent) == 1 and sent[0][0] == "A@B.co"

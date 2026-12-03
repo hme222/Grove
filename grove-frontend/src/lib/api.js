@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { setFileToken, clearFileToken, fileUrl } from './fileToken';
+import { setFileToken, clearFileToken, fileUrl, fileTokenNeedsRefresh } from './fileToken';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API_BASE = `${BACKEND_URL}/api`;
@@ -389,6 +389,6 @@ export const refreshFileToken = async () => {
   setFileToken(res.data.token, res.data.expires_in);
 };
 
-export { clearFileToken };
+export { clearFileToken, fileTokenNeedsRefresh };
 
 export default api;

@@ -523,8 +523,8 @@ class RegisterInput(BaseModel):
         return v
 
 class LoginInput(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=limits.MAX_EMAIL)
+    password: str = Field(max_length=limits.MAX_PASSWORD)
 
 class RefreshInput(BaseModel):
     refresh_token: str
@@ -549,12 +549,13 @@ def _normalize_email(value) -> str:
 
 
 async def _find_user_by_email(typed) -> Optional[dict]:
-    """The account for an address typed in any case. New accounts are stored in lowercase; an older one that was
-    stored with capitals is found by the way it was typed."""
-    typed = str(typed).strip()
-    user = await db.users.find_one({"email": typed.lower()})
-    if not user and typed != typed.lower():
-        user = await db.users.find_one({"email": typed})
+    """The account for an address typed in any case. New accounts are stored in lowercase, so that is tried first.
+    An older account stored with capitals is found by a case-insensitive match, which is why signup and email
+    change use this too: otherwise 'maya@x.com' could be registered beside an existing 'Maya@x.com'."""
+    lower = str(typed).strip().lower()
+    user = await db.users.find_one({"email": lower})
+    if not user:
+        user = await db.users.find_one({"email": {"$regex": f"^{re.escape(lower)}$", "$options": "i"}})
     return user
 
 
@@ -563,16 +564,13 @@ _DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
 
 
 async def _register_account(input: RegisterInput, sso_provider: Optional[str] = None):
-    typed_email = input.email.strip()
     input.email = _normalize_email(input.email)
     if not input.username:
         input.username = await _unused_username(input.email)
         input.display_name = input.display_name or auth_flow.display_name_from_email(input.email) or input.username
-    same_email = [{"email": input.email}] + ([{"email": typed_email}] if typed_email != input.email else [])
-    existing = await db.users.find_one({"$or": same_email + [{"username": input.username}]})
-    if existing:
-        if existing.get('email') in (input.email, typed_email):
-            raise HTTPException(status_code=400, detail="Email already registered")
+    if await _find_user_by_email(input.email):
+        raise HTTPException(status_code=400, detail="Email already registered")
+    if await db.users.find_one({"username": input.username}):
         raise HTTPException(status_code=400, detail="Username already taken")
     user_id = str(uuid.uuid4())
     user = {
@@ -622,12 +620,15 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
 
 @api_router.post("/auth/login", dependencies=[Depends(rate_limit.by_ip("login", rate_limit.LOGIN_IP))])
 async def login(input: LoginInput):
-    # Counted per email as well as per address, so one account can't be guessed at from many addresses.
-    rate_limit.check(f"login:email:{input.email.strip().lower()}", rate_limit.LOGIN_EMAIL)
+    # Counted per email as well as per address, so one account can't be guessed at from many addresses. Only failed
+    # tries count, so nobody can lock someone out of their own account by signing in to it, only by guessing at it.
+    email_key = f"login:email:{input.email.strip().lower()}"
+    rate_limit.check_failures(email_key, rate_limit.LOGIN_EMAIL)
     user = await _find_user_by_email(input.email)
     has_password = bool(user and user.get('password_hash'))
     password_ok = verify_password(input.password, user['password_hash'] if has_password else _DUMMY_PASSWORD_HASH)
     if not has_password or not password_ok:
+        rate_limit.record_failure(email_key, rate_limit.LOGIN_EMAIL)
         raise HTTPException(status_code=401, detail="Invalid email or password")
     lowercase = user['email'].lower()
     if user['email'] != lowercase and not await db.users.find_one({"email": lowercase}):
@@ -787,11 +788,12 @@ async def reset_password(body: ResetPasswordBody):
         raise invalid
     now = datetime.now(timezone.utc).isoformat()
     await db.password_reset_tokens.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now}})
-    # Raising token_version ends every session that was open before the reset.
-    await db.users.update_one({"id": user["id"]}, {"$set": {
-        "password_hash": hash_password(body.password), "updated_at": now,
-        "token_version": int(user.get("token_version") or 0) + 1,
-    }})
+    # Raising token_version ends every session that was open before the reset. $inc, so two resets can't overwrite
+    # each other's count.
+    await db.users.update_one({"id": user["id"]}, {
+        "$set": {"password_hash": hash_password(body.password), "updated_at": now},
+        "$inc": {"token_version": 1},
+    })
     return {"reset": True}
 
 
@@ -831,9 +833,15 @@ async def change_email(body: EmailChangeBody, current_user: dict = Depends(get_c
     _require_verification_on()
     email = _normalize_email(body.email)
     current = await db.users.find_one({"id": current_user['user_id']})
-    # Moving a confirmed address is how an account gets taken over, so it takes the password. The first-run
-    # "use a different email" step is before the address is confirmed and stays as it was.
-    if current and current.get("email_confirmed") and current.get("password_hash"):
+    # Moving an address is how an account gets taken over, so it takes the password. The one exception is the
+    # first-run "use a different email" step, while the address is still waiting for its first confirmation
+    # (email_confirmed is explicitly False). An older account with no flag counts as confirmed.
+    pending_first_confirmation = bool(current) and current.get("email_confirmed") is False
+    if current and not pending_first_confirmation:
+        if not current.get("password_hash"):
+            raise HTTPException(status_code=403, detail="This account signs in with Apple or Google, so its email can't be changed here.")
+        # Each try is a password guess, so they are counted per account.
+        rate_limit.check(f"emailchange:user:{current_user['user_id']}", rate_limit.EMAIL_CHANGE_USER)
         if not body.current_password or not verify_password(body.current_password, current["password_hash"]):
             raise HTTPException(status_code=403, detail="Enter your current password to change your email.")
     other = await _find_user_by_email(email)

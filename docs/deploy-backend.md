@@ -14,9 +14,10 @@ The API (`grove-backend`) needs a host that keeps a Python server running. The a
 4. Email. Password-reset (and, if turned on, sign-up confirmation) emails go out over SMTP. Add these in the Environment tab once you have an email provider and a verified sending domain: `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT` (default 587), `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` (for example `FloraGrove <hello@floragrove.app>`; the default is `no-reply@localhost`). Without `EMAIL_SMTP_HOST` in production, "Forgot password" says it sent a link but nothing arrives (the failure is only in the server log), and confirmation emails fail.
 5. Optional switches, all off unless set: `EMAIL_VERIFICATION_ENABLED` (send a confirmation link on sign-up; needs email set up), `SSO_GOOGLE_ENABLED` with `GOOGLE_CLIENT_ID`, `SSO_APPLE_ENABLED` with `APPLE_CLIENT_ID` and `APPLE_REDIRECT_URI`, and `EXPERIMENT_HELP_DIAGNOSIS` (`off`, `split` or `on`; see `docs/product/scope-v1.md`).
    Plan and cost limits, all optional (defaults shown; see `grove-backend/entitlements.py`): `FREE_ID_ALLOWANCE` (3 free photo IDs per account, for life; the sales page quotes the same number), `AI_DAILY_CAP` (30 AI photo calls per account per 24 hours), `AI_MONTHLY_CAP` (300 per 30 days), `AI_BURST_PER_MINUTE` (6), and `DIAGNOSIS_REQUIRES_PRO` (`on`; set `off` only to run the photo-check experiment on free accounts). The daily and monthly numbers are the plan's starting points, not decided. Pro is granted with `python3 scripts/grant_pro.py` (dry run first).
-6. Never set `ENABLE_TEST_LOGIN` on a deployed server. It turns on the credential-free `/api/auth/test-login` route for local testing only.
+6. Never set `ENABLE_TEST_LOGIN` on a deployed server. It turns on the credential-free `/api/auth/test-login` route for local testing only. With `APP_ENV=production` the route stays off even if the flag is set.
 7. The seeded test accounts need `GROVE_TEST_PASSWORD` (12+ characters) in `grove-backend/.env`; it is not stored in the repo. After changing it, run `python3 scripts/rotate_test_accounts.py` (dry run first) so the database matches.
 8. When the deploy is live, `https://<service>.onrender.com/healthz` should return `{"ok": true}`.
+9. Rate limits (`grove-backend/rate_limit.py`) count sign-in, signup, reset, refresh and waitlist tries per address, and sign-in failures per email. The address is read from the right of `X-Forwarded-For`, and `TRUSTED_PROXY_HOPS` (default 1) says how many proxies sit in front of the API. **Check this on the live service** before relying on the limits: send a few requests to `/api/auth/login` with a made-up `X-Forwarded-For: 1.2.3.4` and look at which address the server counts (a wrong count can put everyone in one bucket, or let callers choose their own). The counts live in the service's memory, so a restart clears them and a second instance would count on its own.
 
 ## Connect the frontend
 
@@ -34,4 +35,6 @@ Free web services sleep after 15 minutes without traffic, and the first request 
 
 ## Not tested yet
 
-`requirements.txt` is pinned for a newer Python than the 3.9 used on the development machine. The first Render build is the first time it is installed on Python 3.12, so check the build log if it fails.
+`requirements.txt` is pinned for a newer Python than the 3.9 used on the development machine. The first Render build is the first time it is installed on Python 3.12, so check the build log if it fails. The file was also trimmed (unused packages removed, dev tools moved to `requirements-dev.txt`, `anthropic` pinned), and that has not been installed on Python 3.12 either. To work on the backend locally, install `requirements-dev.txt`.
+
+Deploy the API and the frontend together: photo links now carry a short-lived file token (`?ft=`) instead of the sign-in token, so an older frontend build would show broken photos against the new API.

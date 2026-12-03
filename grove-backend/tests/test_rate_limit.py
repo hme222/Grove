@@ -133,3 +133,52 @@ def test_waitlist_joins_are_limited_per_ip(world):
     for i in range(rate_limit.WAITLIST_IP[0]):
         assert world.post("/api/waitlist", json={"email": f"w{i}@b.co"}).status_code == 200
     assert world.post("/api/waitlist", json={"email": "late@b.co"}).status_code == 429
+
+
+# ---------- review fixes ----------
+
+def test_successful_sign_ins_do_not_lock_an_email(world):
+    for _ in range(rate_limit.LOGIN_EMAIL[0] + 2):
+        assert login(world, password="rightpass1").status_code == 200
+
+
+def test_only_failed_tries_count_toward_an_email_lock(world):
+    for _ in range(rate_limit.LOGIN_EMAIL[0] - 1):
+        assert login(world).status_code == 401
+    assert login(world, password="rightpass1").status_code == 200  # a success in between is not counted
+    assert login(world).status_code == 401                          # the 8th failure
+    assert login(world, password="rightpass1").status_code == 429
+
+
+def test_the_number_of_trusted_proxies_can_be_set(world, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    for i in range(rate_limit.LOGIN_IP[0]):
+        login(world, email=f"user{i}@b.co", headers={"X-Forwarded-For": f"9.9.9.{i}, 5.5.5.5, 7.7.7.7"})
+    same_client = login(world, email="late@b.co", headers={"X-Forwarded-For": "1.1.1.1, 5.5.5.5, 8.8.8.8"})
+    other_client = login(world, email="late@b.co", headers={"X-Forwarded-For": "1.1.1.1, 6.6.6.6, 8.8.8.8"})
+    assert same_client.status_code == 429
+    assert other_client.status_code == 401
+
+
+def test_a_hop_count_larger_than_the_header_falls_back_to_its_first_entry(world, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "5")
+    assert rate_limit.client_ip(type("R", (), {"headers": {"x-forwarded-for": "1.2.3.4, 5.6.7.8"}, "client": None})()) == "1.2.3.4"
+
+
+def test_a_nonsense_hop_count_is_ignored(world, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "banana")
+    assert rate_limit.client_ip(type("R", (), {"headers": {"x-forwarded-for": "1.2.3.4, 5.6.7.8"}, "client": None})()) == "5.6.7.8"
+
+
+def test_tidying_idle_keys_never_drops_a_key_with_a_longer_window(monkeypatch):
+    monkeypatch.setattr(rate_limit, "_MAX_KEYS", 5)
+    lim = rate_limit.Limiter()
+    lim.hit("hour-long", 1, 3600, now=0)
+    for i in range(10):
+        lim.hit(f"short-{i}", 1, 60, now=1000)  # a short-window call that triggers the tidy-up
+    assert lim.hit("hour-long", 1, 3600, now=1001) is not None
+
+
+def test_overlong_sign_in_input_is_refused(world):
+    assert world.post("/api/auth/login", json={"email": "a" * 300 + "@b.co", "password": "x"}).status_code == 422
+    assert world.post("/api/auth/login", json={"email": "a@b.co", "password": "x" * 5000}).status_code == 422

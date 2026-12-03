@@ -81,3 +81,19 @@ def test_a_token_from_before_this_change_still_works_until_a_reset(world):
     assert refresh(world, legacy).status_code == 200
     reset(world)
     assert refresh(world, legacy).status_code == 401
+
+
+def test_the_token_version_is_raised_in_one_step_not_read_then_written(world, monkeypatch):
+    seen = []
+    users = server.db.users
+    original = users.update_one
+
+    async def spy(flt, update):
+        seen.append(update)
+        return await original(flt, update)
+
+    monkeypatch.setattr(users, "update_one", spy)
+    reset(world)
+    changed = [u for u in seen if "password_hash" in u.get("$set", {})]
+    assert changed and changed[0].get("$inc") == {"token_version": 1}
+    assert "token_version" not in changed[0]["$set"]

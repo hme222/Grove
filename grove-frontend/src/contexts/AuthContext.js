@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { authAPI, userAPI, refreshFileToken, clearFileToken } from '../lib/api';
+import { authAPI, userAPI, refreshFileToken, clearFileToken, fileTokenNeedsRefresh } from '../lib/api';
 
 const AuthContext = createContext(null);
 const USER_CACHE = 'grove_user_cache';
@@ -24,7 +24,8 @@ export function AuthProvider({ children }) {
       }
       setBootError(false);
       const res = await userAPI.getMe();
-      await warmFileToken(); // so the first photos on screen already have one
+      if (fileTokenNeedsRefresh()) await warmFileToken(); // so the first photos on screen already have one; screens that
+      // refresh the profile later don't ask again while the token is fresh
       setUser(res.data);
       try { localStorage.setItem(USER_CACHE, JSON.stringify(res.data)); } catch { /* storage can be blocked */ }
     } catch (e) {
@@ -56,7 +57,15 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!signedIn) return undefined;
     const timer = setInterval(warmFileToken, FILE_TOKEN_REFRESH_MS);
-    return () => clearInterval(timer);
+    // A tab in the background has its timers slowed or stopped, so check again when it comes back.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && fileTokenNeedsRefresh()) warmFileToken();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [signedIn]);
 
   const login = async (email, password) => {
@@ -78,10 +87,10 @@ export function AuthProvider({ children }) {
   };
 
   // Sign in with a session the server already made (Apple or Google).
-  const acceptSession = (data) => {
+  const acceptSession = async (data) => {
     localStorage.setItem('grove_access_token', data.access_token);
     localStorage.setItem('grove_refresh_token', data.refresh_token);
-    warmFileToken();
+    await warmFileToken(); // a returning person sees their photos straight away
     setUser(data.user);
     return data;
   };

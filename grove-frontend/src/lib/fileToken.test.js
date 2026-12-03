@@ -1,4 +1,4 @@
-import { setFileToken, clearFileToken, currentFileToken, fileUrl } from './fileToken';
+import { setFileToken, clearFileToken, currentFileToken, fileUrl, fileTokenNeedsRefresh } from './fileToken';
 
 const BASE = 'https://api.example.test/api';
 const PATH = 'grove-app/uploads/u1/own.png';
@@ -42,4 +42,22 @@ test('an empty path gives no link and a full web address is passed through untou
   expect(fileUrl(BASE, '', 0)).toBeNull();
   expect(fileUrl(BASE, null, 0)).toBeNull();
   expect(fileUrl(BASE, 'https://photos.example.test/a.jpg', 0)).toBe('https://photos.example.test/a.jpg');
+});
+
+// ---- when to ask for a fresh one (a tab that sat in the background may have missed its timer) ----
+
+test('with no token a fresh one is needed', () => {
+  expect(fileTokenNeedsRefresh(0)).toBe(true);
+});
+
+test('a token with plenty of time left is not refreshed', () => {
+  setFileToken('FILE-TOKEN', 1800, 0);
+  expect(fileTokenNeedsRefresh(5 * 60 * 1000)).toBe(false);   // 25 minutes left
+  expect(fileTokenNeedsRefresh(10 * 60 * 1000)).toBe(false);  // exactly 20 minutes left
+});
+
+test('a token with under 20 minutes left, or already spent, is refreshed', () => {
+  setFileToken('FILE-TOKEN', 1800, 0);
+  expect(fileTokenNeedsRefresh(11 * 60 * 1000)).toBe(true);
+  expect(fileTokenNeedsRefresh(31 * 60 * 1000)).toBe(true);
 });

@@ -18,6 +18,12 @@ export function currentFileToken(now = Date.now()) {
   return current && current.expiresAt - SPARE_MS > now ? current.token : null;
 }
 
+// True when there is no token, or less than `withinMs` of it is left. A tab that sat in the background may have
+// missed its refresh timer, so the app checks this when the tab comes back.
+export function fileTokenNeedsRefresh(now = Date.now(), withinMs = 20 * 60 * 1000) {
+  return !current || current.expiresAt - now < withinMs;
+}
+
 export function fileUrl(base, path, now = Date.now()) {
   if (!path) return null;
   if (path.startsWith('http')) return path;
