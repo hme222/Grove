@@ -12,7 +12,11 @@ logger = logging.getLogger(__name__)
 
 client = anthropic.AsyncAnthropic(api_key=os.environ.get('ANTHROPIC_API_KEY'))
 
-async def call_claude(system_message: str, prompt: str, model: str = "claude-sonnet-4-6") -> str:
+# The one place the model id is set. Check the provider's current model list before changing it.
+CLAUDE_MODEL = "claude-sonnet-4-6"
+
+
+async def call_claude(system_message: str, prompt: str, model: str = CLAUDE_MODEL) -> str:
     american_suffix = (
         " Write in American English. Use American spellings (color not colour, "
         "favorite not favourite, organize not organise, center not centre, "
@@ -41,7 +45,7 @@ def _media_type(image_base64: str) -> str:
         return "image/jpeg"
     return sniff_image_type(head) or "image/jpeg"
 
-async def call_claude_vision(system_message: str, prompt: str, image_base64: str, model: str = "claude-sonnet-4-6") -> str:
+async def call_claude_vision(system_message: str, prompt: str, image_base64: str, model: str = CLAUDE_MODEL) -> str:
     american_suffix = (
         " Write in American English. Use American spellings (color not colour, "
         "favorite not favourite, organize not organise, center not centre, "
