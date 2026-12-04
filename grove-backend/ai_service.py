@@ -5,12 +5,14 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 import anthropic
+import httpx
 import base64
 from input_limits import sniff_image_type
 
 logger = logging.getLogger(__name__)
 
-client = anthropic.AsyncAnthropic(api_key=os.environ.get('ANTHROPIC_API_KEY'))
+# Give up after 30 seconds (5 to connect) and retry once, so a slow provider doesn't hold a request open for minutes.
+client = anthropic.AsyncAnthropic(api_key=os.environ.get('ANTHROPIC_API_KEY'), timeout=httpx.Timeout(30.0, connect=5.0), max_retries=1)
 
 # The one place the model id is set. Check the provider's current model list before changing it.
 CLAUDE_MODEL = "claude-sonnet-4-6"

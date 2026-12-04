@@ -24,6 +24,7 @@ from auth import (
 )
 import rate_limit
 import security_log
+from env_mode import is_production
 import auth as auth_module
 
 logging.getLogger("uvicorn.access").addFilter(security_log.RedactFileToken())
@@ -84,7 +85,12 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'grove_db')]
 
-app = FastAPI(title="Grove API")
+def docs_settings(env=os.environ) -> dict:
+    """The interactive API docs map every route, so a deployed server doesn't serve them."""
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None} if is_production(env) else {}
+
+
+app = FastAPI(title="Grove API", **docs_settings())
 
 
 @app.exception_handler(RequestValidationError)
@@ -311,6 +317,15 @@ def compute_health_breakdown(plant: dict, recent_logs: list) -> dict:
 
 
 async def check_and_award_badges(user_id: str):
+    """Award any badges the account has now earned. A badge is a bonus, so it never turns an action that already
+    saved into an error: a failure is logged and the caller carries on."""
+    try:
+        await _award_badges(user_id)
+    except Exception:
+        logger.exception("Awarding badges failed for user %s", user_id)
+
+
+async def _award_badges(user_id: str):
     """Phase 14C.3.b — Earning logic for the top 60 highest-signal badges.
 
     All other badges in the 170-catalog ship as schema-only and are awarded
@@ -532,11 +547,22 @@ async def get_user_stats(user_id: str) -> dict:
 
 # ============ AUTH ROUTES ============
 
+def _password_within_72_bytes(v: str) -> str:
+    if len(v.encode('utf-8')) > limits.MAX_PASSWORD_BYTES:
+        raise ValueError(f'Use a password of at most {limits.MAX_PASSWORD_BYTES} bytes (about {limits.MAX_PASSWORD_BYTES} letters; accented letters and emoji take more).')
+    return v
+
+
 class RegisterInput(BaseModel):
     username: Optional[str] = Field(None, max_length=limits.MAX_USERNAME)  # left out by the sign-up flow: made from the email
     email: str
     password: str = Field(min_length=8, max_length=limits.MAX_PASSWORD)
     display_name: Optional[str] = Field(None, max_length=60)
+
+    @field_validator('password')
+    @classmethod
+    def _password_fits(cls, v: str) -> str:
+        return _password_within_72_bytes(v)
 
     @field_validator('email')
     @classmethod
@@ -688,7 +714,7 @@ async def test_login():
 
     Off unless ENABLE_TEST_LOGIN=1 is set in the server's environment (never set it on a deployed server):
     without the flag the route does not exist, so nobody can get a session without credentials."""
-    if os.environ.get("ENABLE_TEST_LOGIN", "").strip() != "1" or os.environ.get("APP_ENV", "").strip().lower() == "production":
+    if os.environ.get("ENABLE_TEST_LOGIN", "").strip() != "1" or is_production():
         # Even with the flag set by mistake, a production server never offers a sign-in without credentials.
         raise HTTPException(status_code=404, detail="Not found")
     test_email = "test@grove.app"
@@ -778,6 +804,11 @@ class ResetPasswordBody(BaseModel):
     token: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=8, max_length=limits.MAX_PASSWORD)
 
+    @field_validator('password')
+    @classmethod
+    def _password_fits(cls, v: str) -> str:
+        return _password_within_72_bytes(v)
+
 
 @api_router.post("/auth/password/forgot", dependencies=[Depends(rate_limit.by_ip("forgot", rate_limit.FORGOT_IP))])
 async def forgot_password(body: ForgotPasswordBody):
@@ -815,6 +846,10 @@ async def reset_password(body: ResetPasswordBody):
     if not user:
         raise invalid
     now = datetime.now(timezone.utc).isoformat()
+    # Use the link up in one step that only one request can win, so two at once can't both reset the password.
+    won = await db.password_reset_tokens.update_one({"token_hash": record["token_hash"], "used_at": None}, {"$set": {"used_at": now}})
+    if getattr(won, "matched_count", 1) == 0:
+        raise invalid
     await db.password_reset_tokens.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now}})
     # Raising token_version ends every session that was open before the reset. $inc, so two resets can't overwrite
     # each other's count.
@@ -843,7 +878,9 @@ async def confirm_email(body: EmailConfirmBody):
     if not user or user.get("email") != record.get("email"):
         raise invalid
     now = datetime.now(timezone.utc).isoformat()
-    await db.email_tokens.update_one({"token_hash": record["token_hash"]}, {"$set": {"used_at": now}})
+    won = await db.email_tokens.update_one({"token_hash": record["token_hash"], "used_at": None}, {"$set": {"used_at": now}})
+    if getattr(won, "matched_count", 1) == 0:
+        raise invalid  # another request used this link first
     await db.users.update_one(
         {"id": user["id"]},
         {"$set": {"email_confirmed": True, "email_confirmed_at": now, "email_first_change_open": False, "updated_at": now}},
@@ -2072,7 +2109,7 @@ class PlantCreate(BaseModel):
     species_id: Optional[str] = None
     nickname: Optional[str] = Field(None, max_length=60)
     room: Optional[str] = Field(None, max_length=60)
-    grow_medium: str = "soil"
+    grow_medium: str = Field("soil", pattern=limits.GROW_MEDIUM_PATTERN)
     notes: Optional[str] = Field(None, max_length=2000)
     acquired_date: Optional[str] = None
     acquired_from: Optional[str] = Field(None, max_length=120)
@@ -2083,18 +2120,27 @@ class PlantCreate(BaseModel):
     photo_deferred: Optional[bool] = False
     # Phase 13 — AI identification metadata (optional)
     ai_identified: Optional[bool] = False
-    ai_confidence: Optional[float] = None
-    ai_health_score: Optional[int] = None
-    ai_health_summary: Optional[str] = None
-    ai_health_flags: Optional[List[dict]] = None
+    ai_confidence: Optional[float] = Field(None, ge=0, le=1)
+    ai_health_score: Optional[int] = Field(None, ge=0, le=100)
+    ai_health_summary: Optional[str] = Field(None, max_length=1000)
+    ai_health_flags: Optional[List[dict]] = Field(None, max_length=10)
     ai_species_confirmed: Optional[bool] = False
+
+    @field_validator('ai_health_flags')
+    @classmethod
+    def _flags_keep_the_shown_fields(cls, v):
+        # What the app shows of a flag: the issue, how serious, and a suggestion. Nothing else is stored.
+        if v is None:
+            return v
+        return [{"issue": str(f.get('issue') or '')[:200], "severity": str(f.get('severity') or 'low')[:20],
+                 "suggestion": str(f.get('suggestion') or '')[:240]} for f in v]
 
 class PlantUpdate(BaseModel):
     common_name: Optional[str] = Field(None, min_length=1, max_length=120)
     latin_name: Optional[str] = Field(None, max_length=120)
     nickname: Optional[str] = Field(None, max_length=60)
     room: Optional[str] = Field(None, max_length=60)
-    grow_medium: Optional[str] = None
+    grow_medium: Optional[str] = Field(None, pattern=limits.GROW_MEDIUM_PATTERN)
     notes: Optional[str] = Field(None, max_length=2000)
     watering_frequency_days: Optional[int] = Field(None, ge=1, le=limits.MAX_WATERING_DAYS)
     is_archived: Optional[bool] = None
@@ -2902,6 +2948,7 @@ async def validate_plant_photo(input: ValidatePhotoInput, current_user: dict = D
     if cached:
         return {
             "cached": True,
+            "checked": True,
             "hasPlant": cached.get('hasPlant', True),
             "isMainSubject": cached.get('isMainSubject', True),
             "isBlurry": cached.get('isBlurry', False),
@@ -2918,14 +2965,17 @@ async def validate_plant_photo(input: ValidatePhotoInput, current_user: dict = D
         response = await call_claude_vision(PHOTO_VALIDATION_SYSTEM, PHOTO_VALIDATION_PROMPT, img_b64)
         await entitlements.record_call(db, current_user['user_id'], "validate_photo")
         parsed = parse_json_response(response)
+        if not isinstance(parsed, dict):
+            raise ValueError("the reply was not an object")
     except Exception as e:
         logger.exception("Photo validation error")
-        # If AI call fails, don't block the user — accept by default
+        # The check could not run. Say so rather than reporting a pass: "accepted" is None, so nothing can mistake
+        # an unchecked photo for a good one. The person is not blocked, and nothing is cached.
         return {
             "cached": False,
-            "hasPlant": True, "isMainSubject": True,
-            "isBlurry": False, "isDark": False,
-            "accepted": True, "feedback": "",
+            "checked": False,
+            "accepted": None,
+            "feedback": "",
             "error": "validation_unavailable",
         }
 
@@ -2956,6 +3006,7 @@ async def validate_plant_photo(input: ValidatePhotoInput, current_user: dict = D
 
     return {
         "cached": False,
+        "checked": True,
         "hasPlant": has_plant,
         "isMainSubject": is_main,
         "isBlurry": is_blurry,
@@ -3076,7 +3127,9 @@ async def get_help_diagnosis_arm(current_user: dict = Depends(get_current_user))
 async def post_experiment_event(body: ExperimentEventInput, current_user: dict = Depends(get_current_user)):
     if not experiments.valid_event(body.experiment, body.event):
         raise HTTPException(status_code=422, detail="Unknown experiment event")
-    props = {str(k)[:40]: str(v)[:80] for k, v in list(body.props.items())[:5]}
+    # Keys are plain names (letters, digits, underscore): no '$' or '.', which have meaning inside a database document.
+    props = {str(k): str(v)[:80] for k, v in body.props.items() if re.fullmatch(r'[A-Za-z0-9_]{1,40}', str(k))}
+    props = dict(list(props.items())[:5])
     await _log_experiment_event(current_user["user_id"], body.experiment, body.event, props)
     return {"ok": True}
 
@@ -3329,7 +3382,7 @@ class BatchPlantItem(BaseModel):
     common_name: str = Field(min_length=1, max_length=120)
     latin_name: Optional[str] = Field(None, max_length=120)
     nickname: Optional[str] = Field(None, max_length=60)
-    grow_medium: str = "soil"
+    grow_medium: str = Field("soil", pattern=limits.GROW_MEDIUM_PATTERN)
     watering_frequency_days: Optional[int] = Field(None, ge=1, le=limits.MAX_WATERING_DAYS)
     photo_url: str  # already-uploaded storage path
     ai_identified: bool = True
@@ -4004,7 +4057,7 @@ class PostCreate(BaseModel):
     @field_validator('post_type')
     @classmethod
     def _known_post_type(cls, v: str) -> str:
-        if v not in limits.POST_TYPES:
+        if v not in limits.USER_POST_TYPES:
             raise ValueError('Unknown post type.')
         return v
 
@@ -5458,6 +5511,9 @@ async def get_species_performance(species_id: str, current_user: dict = Depends(
         "by_hardiness_zone": by_hardiness_zone,
     }
 
+# Species whose narrative is being written right now, so a burst of requests starts one model call, not many.
+_NARRATIVES_IN_FLIGHT = set()
+
 # Cached AI narrative summary of the performance report. Cache TTL 7 days.
 @api_router.get("/encyclopedia/species/{species_id}/narrative")
 async def get_species_narrative(species_id: str, current_user: dict = Depends(get_optional_user)):
@@ -5489,12 +5545,21 @@ async def get_species_narrative(species_id: str, current_user: dict = Depends(ge
             "from_cache": False,
             "skipped_reason": "no_data",
         }
-    # Generate via Claude; fall back to a deterministic template on failure
+    # Generate via Claude, only for a signed-in account that is within its cost caps and only one at a time per
+    # species; everyone else gets the plain summary built from the numbers below.
     narrative = None
-    try:
-        narrative = await ai_service.summarize_species_performance(species, perf)
-    except Exception as e:
-        logger.warning(f"Species narrative generation failed: {e}")
+    if current_user and species_id not in _NARRATIVES_IN_FLIGHT:
+        _NARRATIVES_IN_FLIGHT.add(species_id)
+        try:
+            await _ai_guard(current_user)
+            narrative = await ai_service.summarize_species_performance(species, perf)
+            await entitlements.record_call(db, current_user['user_id'], "species_narrative")
+        except HTTPException:
+            pass  # over a cap: the plain summary is shown instead of an error
+        except Exception as e:
+            logger.warning(f"Species narrative generation failed: {e}")
+        finally:
+            _NARRATIVES_IN_FLIGHT.discard(species_id)
     if not narrative:
         # Deterministic fallback so the surface is never empty
         bits = []
@@ -6358,7 +6423,13 @@ async def get_received_interests(current_user: dict = Depends(get_current_user))
         })
     return {"interests": result}
 
-@api_router.get("/admin/demo/status")
+def _demo_routes_only_outside_production():
+    """The demo reset tools wipe and reseed test accounts, so they don't exist on a deployed server."""
+    if is_production():
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@api_router.get("/admin/demo/status", dependencies=[Depends(_demo_routes_only_outside_production)])
 async def get_demo_status(current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user.get('is_admin'):
@@ -6395,7 +6466,7 @@ async def get_demo_status(current_user: dict = Depends(get_current_user)):
     
     return {"accounts": status_data}
 
-@api_router.post("/admin/demo/reset/{username}")
+@api_router.post("/admin/demo/reset/{username}", dependencies=[Depends(_demo_routes_only_outside_production)])
 async def reset_test_account(username: str, current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"id": current_user['user_id']})
     if not user or not user.get('is_admin'):
@@ -6412,7 +6483,7 @@ async def reset_test_account(username: str, current_user: dict = Depends(get_cur
         )
     except Exception as e:
         logger.exception("Failed importing seed_testing")
-        raise HTTPException(status_code=500, detail=f"Seeding module unavailable: {e}")
+        raise HTTPException(status_code=500, detail="The demo tools are not available right now.")
 
     # Cascading delete across all collections
     await clear_test_account(db, username)
@@ -6429,11 +6500,11 @@ async def reset_test_account(username: str, current_user: dict = Depends(get_cur
             await seed_groveling(db)
     except Exception as e:
         logger.exception(f"Seeding failed for {username}")
-        raise HTTPException(status_code=500, detail=f"Reset cleared data but reseed failed: {e}")
+        raise HTTPException(status_code=500, detail="The reset did not finish. Check the server log.")
 
     return {"success": True, "message": f"Reset and reseeded @{username}"}
 
-@api_router.post("/admin/demo/quick-state")
+@api_router.post("/admin/demo/quick-state", dependencies=[Depends(_demo_routes_only_outside_production)])
 async def set_quick_state(
     username: str,
     action: str,
@@ -6494,7 +6565,7 @@ async def join_waitlist(input: WaitlistJoinInput, request: Request):
         "email": email,
         "beta": False,
         "source": input.source or "waitlist",
-        "token": token,
+        "token_hash": auth_flow.hash_token(token),  # the token itself is only in the reply, like the other link tokens
         "created_at": now,
         "updated_at": now,
     })
@@ -6503,11 +6574,16 @@ async def join_waitlist(input: WaitlistJoinInput, request: Request):
 
 @api_router.patch("/waitlist/beta")
 async def set_waitlist_beta(input: WaitlistBetaInput):
-    entry = await db.waitlist.find_one({"token": input.token}, {"_id": 0})
+    # A token is stored as a hash. Entries made before that still hold the token itself, so look for either.
+    key = {"token_hash": auth_flow.hash_token(input.token)}
+    entry = await db.waitlist.find_one(key, {"_id": 0})
+    if not entry:
+        key = {"token": input.token}
+        entry = await db.waitlist.find_one(key, {"_id": 0})
     if not entry:
         raise HTTPException(status_code=404, detail="Not found")
     await db.waitlist.update_one(
-        {"token": input.token},
+        key,
         {"$set": {"beta": input.beta, "updated_at": datetime.now(timezone.utc).isoformat()}},
     )
     return {"beta": input.beta}
@@ -6528,8 +6604,8 @@ def cors_origins(env=os.environ):
     site make signed-in calls, so the server refuses to start instead. Spaces after commas are ignored."""
     raw = env.get('CORS_ORIGINS', '').strip()
     origins = [o.strip() for o in raw.split(',') if o.strip()] or ['*']
-    if env.get('APP_ENV', '').strip().lower() == 'production' and '*' in origins:
-        raise RuntimeError("CORS_ORIGINS must list the app's address (not *) when APP_ENV=production")
+    if is_production(env) and '*' in origins:
+        raise RuntimeError("CORS_ORIGINS must list the app's address (not *) in production")
     return origins
 
 

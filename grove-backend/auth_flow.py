@@ -18,6 +18,7 @@ Secrets are only ever read from the environment.
 import hashlib
 import logging
 import os
+from env_mode import is_production
 import secrets
 import smtplib
 import ssl
@@ -165,7 +166,7 @@ def _smtp_send(host: str, msg: EmailMessage) -> None:
     if port == 25:
         if user and password:
             raise RuntimeError("Refusing to send a password over unencrypted SMTP (port 25). Use 587 or 465.")
-        if os.environ.get("APP_ENV", "").strip().lower() == "production":
+        if is_production():
             raise RuntimeError("Unencrypted SMTP (port 25) is not used in production. Use 587 or 465.")
     if port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as smtp:
@@ -186,7 +187,7 @@ def _smtp_send(host: str, msg: EmailMessage) -> None:
 def _deliver(msg: EmailMessage, what: str, to: str, link: str) -> str:
     host = os.environ.get("EMAIL_SMTP_HOST", "").strip()
     if not host:
-        if os.environ.get("APP_ENV", "").strip().lower() == "production":
+        if is_production():
             raise RuntimeError("EMAIL_SMTP_HOST is not set")
         logger.warning("%s link for %s (no sender configured): %s", what, to, link)
         return "logged"
@@ -208,7 +209,7 @@ def send_confirmation_email(to: str, link: str) -> str:
     """
     host = os.environ.get("EMAIL_SMTP_HOST", "").strip()
     if not host:
-        if os.environ.get("APP_ENV", "").strip().lower() == "production":
+        if is_production():
             raise RuntimeError("EMAIL_VERIFICATION_ENABLED is on but EMAIL_SMTP_HOST is not set")
         logger.warning("Email confirmation link for %s (no sender configured): %s", to, link)
         return "logged"

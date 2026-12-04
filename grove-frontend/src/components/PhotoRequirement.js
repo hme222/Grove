@@ -52,12 +52,13 @@ export default function PhotoRequirement({ plantName, onPhotoReady, onSkip }) {
           const vres = await plantAPI.validatePhoto(path);
           setValidation(vres.data);
         } catch (_) {
-          setValidation({ accepted: true, feedback: '' });
+          // The check could not run: say so, and let the person carry on.
+          setValidation({ checked: false, accepted: null, error: 'validation_unavailable' });
         } finally {
           setValidating(false);
         }
       } else {
-        setValidation({ accepted: true, feedback: '' });
+        setValidation({ checked: false, accepted: null, skipped: true }); // a library pick skips the check on purpose
       }
     } catch (e) {
       toast.error('Photo upload failed');
@@ -77,9 +78,12 @@ export default function PhotoRequirement({ plantName, onPhotoReady, onSkip }) {
     setValidation(null);
   };
 
-  const photoFeedback = validation && !validation.accepted
+  // Feedback only when the check ran and said no. A check that could not run is not a "no".
+  const photoFeedback = validation && validation.accepted === false
     ? (validation.feedback || 'Let\'s try another shot — a little more light or a clearer view will help.')
     : null;
+
+  const checkUnavailable = Boolean(validation && validation.checked === false && validation.error);
 
   return (
     <div className="max-w-form mx-auto px-4 py-4 space-y-4" data-testid="photo-requirement-screen">
@@ -206,6 +210,12 @@ export default function PhotoRequirement({ plantName, onPhotoReady, onSkip }) {
             {uploadingSource === 'gallery' ? 'Uploading…' : 'Choose existing'}
           </button>
         </div>
+      )}
+
+      {checkUnavailable && !validating && (
+        <p role="status" className="font-ui text-xs text-grove-sage" data-testid="photo-check-unavailable">
+          We couldn’t check this photo just now. You can still use it.
+        </p>
       )}
 
       {/* Accept + retake when photo ready + no rejection */}

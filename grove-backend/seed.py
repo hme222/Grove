@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from curated_species import CURATED_SPECIES
@@ -146,6 +147,29 @@ async def apply_sourced_safety(db):
             await db.species.update_one({"_id": doc["_id"]}, {"$unset": {"toxicity": ""}})
     for g in CURATED_GUILDS:
         await db.guilds.update_one({"slug": g["slug"]}, {"$set": {"description": g["description"], "design_notes": g.get("design_notes", "")}})
+
+
+async def ensure_integrity_indexes(db):
+    """Unique indexes for the things the app already tries to keep to one: one kudos, one reaction of a kind, one
+    membership, one interest, one waitlist entry. Each is built on its own and a failure only logs a warning (the
+    usual cause is a duplicate that already exists and needs cleaning up first), so startup never depends on them."""
+    wanted = (
+        ("kudos", [("post_id", 1), ("user_id", 1)]),
+        ("reactions", [("post_id", 1), ("user_id", 1), ("type", 1)]),
+        ("grove_members", [("grove_id", 1), ("user_id", 1)]),
+        ("swap_interests", [("user_id", 1), ("plant_id", 1)]),
+        ("waitlist", [("email", 1)]),
+    )
+    for name, keys in wanted:
+        try:
+            await getattr(db, name).create_index(keys, unique=True)
+        except Exception as e:
+            logging.getLogger(__name__).warning("Could not build the unique index on %s (%s): %s", name, [k for k, _ in keys], e)
+    for name in ("password_reset_tokens", "email_tokens"):
+        try:
+            await getattr(db, name).create_index("token_hash")
+        except Exception as e:
+            logging.getLogger(__name__).warning("Could not build the token index on %s: %s", name, e)
 
 
 async def seed_database(db):
@@ -305,4 +329,5 @@ async def seed_database(db):
     await db.goals.create_index("user_id")
     await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
     await db.portfolio_items.create_index("user_id")
+    await ensure_integrity_indexes(db)
     print("Database indexes created")

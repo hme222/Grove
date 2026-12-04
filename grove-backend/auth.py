@@ -1,4 +1,5 @@
 import os
+from env_mode import is_production
 import secrets
 import jwt
 import bcrypt
@@ -13,8 +14,8 @@ def _secret(name: str) -> str:
     value = os.environ.get(name, '').strip()
     if value:
         return value
-    if os.environ.get('APP_ENV', '').strip().lower() == 'production':
-        raise RuntimeError(f'{name} must be set when APP_ENV=production')
+    if is_production():
+        raise RuntimeError(f'{name} must be set in production (APP_ENV=production or a Render host)')
     return secrets.token_urlsafe(48)
 
 
@@ -27,11 +28,16 @@ REFRESH_TOKEN_EXPIRE_DAYS = 30
 # files and it runs out quickly. The app asks for a fresh one before it does.
 FILE_TOKEN_EXPIRE_MINUTES = 30
 
+def _bcrypt_bytes(password: str) -> bytes:
+    # bcrypt has always read only the first 72 bytes (newer releases raise on more). Cutting here does the same
+    # thing explicitly, so every existing hash still checks out and a long password never causes an error.
+    return password.encode('utf-8')[:72]
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    return bcrypt.hashpw(_bcrypt_bytes(password), bcrypt.gensalt()).decode('utf-8')
 
 def verify_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+    return bcrypt.checkpw(_bcrypt_bytes(password), hashed.encode('utf-8'))
 
 def create_access_token(user_id: str, email: str, token_version: int = 0) -> str:
     # 'tv' is the account's token_version, checked on every request, so ending a session ends its access tokens too.

@@ -29,6 +29,12 @@ CARE_ACTIONS = {
     'light_check', 'note', 'new_leaf',
 }
 POST_TYPES = {'plant_update', 'bouquet', 'propagation', 'milestone', 'swap_complete'}
+# What a person can publish. 'milestone' and 'swap_complete' look like system-confirmed events, so only the server makes them.
+USER_POST_TYPES = {'plant_update', 'bouquet', 'propagation'}
+# bcrypt reads only the first 72 bytes of a password, so a new one may not be longer than that.
+MAX_PASSWORD_BYTES = 72
+# A grow medium is one or two plain words (soil, leca, sphagnum moss). It goes into model prompts, so it is not free text.
+GROW_MEDIUM_PATTERN = r'^[A-Za-z0-9_\- ]{1,30}$'
 GOAL_TYPES = {'streak_days', 'care_logs_count', 'plant_count', 'bouquet_vase_life', 'custom'}
 GOAL_STATUSES = {'active', 'completed', 'paused', 'abandoned'}
 

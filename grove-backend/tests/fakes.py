@@ -73,8 +73,12 @@ class Collection:
     async def insert_one(self, doc):
         self.docs.append(doc)
 
-    async def find_one(self, flt, projection=None):
-        for doc in self.docs:
+    async def find_one(self, flt, projection=None, sort=None):
+        docs = self.docs
+        if sort:
+            key, direction = sort[0]
+            docs = sorted(docs, key=lambda d: d.get(key) or "", reverse=direction < 0)
+        for doc in docs:
             if matches(doc, flt):
                 return doc
         return None
@@ -90,8 +94,12 @@ class Collection:
     async def count_documents(self, flt):
         return sum(1 for d in self.docs if matches(d, flt))
 
-    async def update_one(self, flt, update):
+    async def update_one(self, flt, update, upsert=False):
         doc = await self.find_one(flt)
+        if doc is None and upsert:
+            doc = {k: v for k, v in flt.items() if not isinstance(v, dict) and not k.startswith("$")}
+            doc.update(update.get("$setOnInsert", {}))
+            self.docs.append(doc)
         if doc is None:
             return _Result(0)
         for key, value in update.get("$set", {}).items():
