@@ -260,6 +260,22 @@ test('an email that is already registered offers sign in, and stays on the step'
   expect(q('onboarding-account')).not.toBeNull();
 });
 
+test('a password the server refuses is explained at the password field, in the server’s words', async () => {
+  const msg = 'That password is too common. Try a few unrelated words, or a longer one.';
+  auth.register.mockRejectedValue({ response: { status: 422, data: { detail: [{ loc: ['body', 'password'], msg: `Value error, ${msg}`, type: 'value_error' }] } } });
+  await mount();
+  await toAccount();
+  await type(q('signup-email'), 'maya@gmail.com');
+  await type(q('signup-password'), 'Password1');
+  await type(q('signup-confirm'), 'Password1');
+  await click(q('signup-submit'));
+  await flush();
+  expect(container.querySelector('#signup-password-error').textContent).toBe(msg);
+  expect(q('signup-password').getAttribute('aria-describedby')).toBe('signup-password-error');
+  expect(q('signup-form-error')).toBeNull();
+  expect(document.activeElement).toBe(q('signup-password'));
+});
+
 test('Open email app opens a picker that Escape closes', async () => {
   authAPI.config.mockResolvedValue({ data: ON });
   const created = { id: 'u', email: 'maya@gmail.com', email_confirmed: false, onboarding_complete: false };

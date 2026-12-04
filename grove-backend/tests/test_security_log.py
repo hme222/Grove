@@ -24,7 +24,7 @@ def world(monkeypatch):
     db = FakeDb()
     db.admin_audit = Collection()
     db.users.docs.append({
-        "id": "u1", "email": "maya@x.com", "username": "maya", "password_hash": auth.hash_password("secret12"),
+        "id": "u1", "email": "maya@x.com", "username": "maya", "password_hash": auth.hash_password("moss-fern-71"),
         "token_version": 0, "is_admin": True, "tier": "free",
     })
     db.users.docs.append({"id": "u2", "email": "sam@x.com", "username": "sam", "token_version": 0})
@@ -54,7 +54,7 @@ def test_a_failed_sign_in_is_logged_without_the_password_or_the_full_email(world
 def test_a_good_sign_in_is_logged_with_the_account(world, caplog):
     _, client = world
     caplog.set_level(logging.INFO, logger="security")
-    client.post("/api/auth/login", json={"email": "maya@x.com", "password": "secret12"})
+    client.post("/api/auth/login", json={"email": "maya@x.com", "password": "moss-fern-71"})
     assert any(e["event"] == "auth.login.success" and e["user_id"] == "u1" for e in events(caplog))
 
 

@@ -102,7 +102,7 @@ def sign_in_as(user_id, email="a@b.c"):
 
 
 def register(api, email="maya.r88@gmail.com", **extra):
-    res = api.post("/api/auth/register", json={"email": email, "password": "secret12", **extra})
+    res = api.post("/api/auth/register", json={"email": email, "password": "moss-fern-71", **extra})
     assert res.status_code == 200, res.text
     return res.json()
 
@@ -167,7 +167,7 @@ def test_a_taken_username_gets_digits_added(api):
 
 def test_duplicate_email_is_still_refused(api):
     register(api, email="dup@x.com")
-    res = api.post("/api/auth/register", json={"email": "dup@x.com", "password": "secret12"})
+    res = api.post("/api/auth/register", json={"email": "dup@x.com", "password": "moss-fern-71"})
     assert res.status_code == 400
     assert res.json()["detail"] == "Email already registered"
 
@@ -542,7 +542,7 @@ def test_a_wrong_password_does_not_change_a_confirmed_email(verifying):
 def test_the_right_password_changes_a_confirmed_email(verifying):
     out = register(verifying)
     confirm(verifying, out)
-    res = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "secret12"})
+    res = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "moss-fern-71"})
     assert res.status_code == 200
     assert verifying.db.users.docs[0]["email"] == "maya@new.com"
 
@@ -557,7 +557,7 @@ def test_an_email_is_stored_in_lowercase(api):
 
 def test_the_same_email_in_another_case_is_not_a_second_account(api):
     register(api, email="Maya.R88@Gmail.com")
-    res = api.post("/api/auth/register", json={"email": "maya.r88@gmail.com", "password": "secret12"})
+    res = api.post("/api/auth/register", json={"email": "maya.r88@gmail.com", "password": "moss-fern-71"})
     assert res.status_code == 400
     assert len(api.db.users.docs) == 1
 
@@ -565,21 +565,21 @@ def test_the_same_email_in_another_case_is_not_a_second_account(api):
 def test_signing_in_does_not_depend_on_the_case_typed(api):
     register(api, email="maya.r88@gmail.com")
     for typed in ("MAYA.R88@gmail.com", " Maya.R88@Gmail.com "):
-        assert api.post("/api/auth/login", json={"email": typed, "password": "secret12"}).status_code == 200
+        assert api.post("/api/auth/login", json={"email": typed, "password": "moss-fern-71"}).status_code == 200
 
 
 def test_an_older_account_stored_with_capitals_still_signs_in_and_is_tidied(api):
-    api.db.users.docs.append({"id": "old", "username": "old", "email": "Legacy@X.com", "password_hash": server.hash_password("secret12")})
-    assert api.post("/api/auth/login", json={"email": "Legacy@X.com", "password": "secret12"}).status_code == 200
+    api.db.users.docs.append({"id": "old", "username": "old", "email": "Legacy@X.com", "password_hash": server.hash_password("moss-fern-71")})
+    assert api.post("/api/auth/login", json={"email": "Legacy@X.com", "password": "moss-fern-71"}).status_code == 200
     assert api.db.users.docs[0]["email"] == "legacy@x.com"
-    assert api.post("/api/auth/login", json={"email": "legacy@x.com", "password": "secret12"}).status_code == 200
+    assert api.post("/api/auth/login", json={"email": "legacy@x.com", "password": "moss-fern-71"}).status_code == 200
 
 
 def test_an_unknown_email_costs_the_same_password_check_as_a_known_one(api, monkeypatch):
     calls = []
     real = server.verify_password
     monkeypatch.setattr(server, "verify_password", lambda p, h: calls.append(h) or real(p, h))
-    api.post("/api/auth/login", json={"email": "nobody@x.com", "password": "secret12"})
+    api.post("/api/auth/login", json={"email": "nobody@x.com", "password": "moss-fern-71"})
     assert len(calls) == 1
 
 
@@ -595,12 +595,12 @@ def test_a_changed_email_is_stored_in_lowercase(verifying):
 
 def legacy_user(api, email="Maya@X.com"):
     api.db.users.docs.append({"id": "old", "username": "oldmaya", "email": email, "email_confirmed": True,
-                              "password_hash": server.hash_password("secret12")})
+                              "password_hash": server.hash_password("moss-fern-71")})
 
 
 def test_registering_the_lowercase_of_an_older_capitalized_account_is_refused(api):
     legacy_user(api)
-    res = api.post("/api/auth/register", json={"email": "maya@x.com", "password": "secret12"})
+    res = api.post("/api/auth/register", json={"email": "maya@x.com", "password": "moss-fern-71"})
     assert res.status_code == 400
     assert len(api.db.users.docs) == 1
 
@@ -615,7 +615,7 @@ def test_changing_to_an_address_an_older_capitalized_account_has_is_refused(veri
 
 def test_an_older_capitalized_account_signs_in_whatever_case_is_typed(api):
     legacy_user(api)
-    assert api.post("/api/auth/login", json={"email": "maya@x.com", "password": "secret12"}).status_code == 200
+    assert api.post("/api/auth/login", json={"email": "maya@x.com", "password": "moss-fern-71"}).status_code == 200
 
 
 # ---------------- review fixes: who may change a confirmed address ----------------
@@ -639,7 +639,7 @@ def test_an_older_account_with_no_confirmation_flag_still_needs_the_password(ver
     user = settle(verifying)
     user.pop("email_confirmed")
     assert verifying.post("/api/auth/email/change", json={"email": "thief@new.com"}).status_code == 403
-    ok = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "secret12"})
+    ok = verifying.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "moss-fern-71"})
     assert ok.status_code == 200 and user["email"] == "maya@new.com"
 
 
@@ -647,7 +647,7 @@ def test_guessing_the_password_through_email_change_is_limited(verifying):
     settle(verifying, email_confirmed=True)
     for _ in range(rate_limit.EMAIL_CHANGE_USER[0]):
         assert verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "wrong1234"}).status_code == 403
-    res = verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "secret12"})
+    res = verifying.post("/api/auth/email/change", json={"email": "x@new.com", "current_password": "moss-fern-71"})
     assert res.status_code == 429
 
 

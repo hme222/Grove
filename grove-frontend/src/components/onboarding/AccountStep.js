@@ -6,7 +6,7 @@ import { AppLink } from '@/components/AppLink';
 import { useAuth } from '@/contexts/AuthContext';
 import { authAPI } from '@/lib/api';
 import { refusalFrom } from '@/lib/errors';
-import { saveErrorMessage } from '@/lib/errors';
+import { saveErrorMessage, passwordRuleFrom } from '@/lib/errors';
 import { getProviderToken, CANCELLED } from '@/lib/sso';
 import { looksLikeEmail, suggestEmail, nameFromEmail } from '@/lib/emailSuggest';
 import PasswordField from '../PasswordField';
@@ -56,6 +56,13 @@ export default function AccountStep({ config, onBack, onDone }) {
       const data = await register(undefined, email.trim(), password, nameFromEmail(email) || undefined);
       onDone({ user: data.user, name: nameFromEmail(email) });
     } catch (err) {
+      const passwordRule = passwordRuleFrom(err); // e.g. "That password is too common. Try a few unrelated words, or a longer one."
+      if (passwordRule) {
+        setErrors({ password: passwordRule });
+        setBusy(false);
+        document.getElementById('signup-password')?.focus();
+        return;
+      }
       const form = err.response
         ? saveErrorMessage(err, { fallback: 'Something went wrong on our side. Nothing was lost. Try again in a moment.' })
         : 'We couldn’t create your account. Check your connection and try again.';

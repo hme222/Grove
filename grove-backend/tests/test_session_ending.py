@@ -20,7 +20,7 @@ from fakes import FakeDb  # noqa: E402
 def world(monkeypatch):
     db = FakeDb()
     db.users.docs.append({
-        "id": "u1", "email": "maya@x.com", "username": "maya", "password_hash": auth.hash_password("secret12"),
+        "id": "u1", "email": "maya@x.com", "username": "maya", "password_hash": auth.hash_password("moss-fern-71"),
         "email_confirmed": True, "token_version": 0,
     })
     monkeypatch.setattr(server, "db", db)
@@ -92,7 +92,7 @@ def test_changing_the_email_ends_other_sessions_and_hands_back_a_fresh_one(world
     db, client = world
     old_refresh = auth.create_refresh_token("u1", 0)
     old = bearer(0)
-    res = client.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "secret12"}, headers=old)
+    res = client.post("/api/auth/email/change", json={"email": "maya@new.com", "current_password": "moss-fern-71"}, headers=old)
     assert res.status_code == 200
     assert client.get("/api/auth/file-token", headers=old).status_code == 401
     assert client.post("/api/auth/refresh", json={"refresh_token": old_refresh}).status_code == 401

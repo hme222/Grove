@@ -16,6 +16,18 @@ export function refusalFrom(err) {
   return null;
 }
 
+// A password rule the server worded for the person ("That password is too common. ..."). FastAPI sends a 422 as a list
+// of problems; only a `password` problem our own validator raised ("Value error, <our words>") is passed on. Anything
+// else in a 422 (a type or length message from the framework) is not shown as is.
+export function passwordRuleFrom(err) {
+  const response = err && err.response;
+  const detail = response && response.data && response.data.detail;
+  if (!response || response.status !== 422 || !Array.isArray(detail)) return null;
+  const item = detail.find((d) => d && Array.isArray(d.loc) && d.loc[d.loc.length - 1] === 'password'
+    && typeof d.msg === 'string' && d.msg.startsWith('Value error, '));
+  return item ? item.msg.slice('Value error, '.length) : null;
+}
+
 export function saveErrorMessage(err, { fallback } = {}) {
   const refusal = refusalFrom(err);
   if (refusal) return refusal.message;

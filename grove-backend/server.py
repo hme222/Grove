@@ -25,6 +25,7 @@ from auth import (
 import rate_limit
 import security_log
 from env_mode import is_production
+from common_passwords import is_common as is_common_password
 import auth as auth_module
 
 logging.getLogger("uvicorn.access").addFilter(security_log.RedactFileToken())
@@ -550,6 +551,8 @@ async def get_user_stats(user_id: str) -> dict:
 def _password_within_72_bytes(v: str) -> str:
     if len(v.encode('utf-8')) > limits.MAX_PASSWORD_BYTES:
         raise ValueError(f'Use a password of at most {limits.MAX_PASSWORD_BYTES} bytes (about {limits.MAX_PASSWORD_BYTES} letters; accented letters and emoji take more).')
+    if is_common_password(v):
+        raise ValueError('That password is too common. Try a few unrelated words, or a longer one.')
     return v
 
 
