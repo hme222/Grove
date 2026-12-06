@@ -65,6 +65,8 @@ export const authAPI = {
 // Users
 export const userAPI = {
   getMe: () => api.get('/users/me'),
+  // The person's own plants and care history, in plain fields, to take with them (at most 3 times an hour).
+  exportData: () => api.get('/users/me/export'),
   updateMe: (data) => api.patch('/users/me', data),
   getStats: () => api.get('/users/me/stats'),
   getBadges: () => api.get('/users/me/badges'),
@@ -139,7 +141,8 @@ export const plantAPI = {
   create: (data) => api.post('/plants', data),
   getOne: (id) => api.get(`/plants/${id}`),
   update: (id, data) => api.patch(`/plants/${id}`, data),
-  delete: (id) => api.delete(`/plants/${id}`),
+  // `reason` is optional (died, gave_away, moved, not_for_me, other); it is only asked gently and kept with the archived plant.
+  delete: (id, reason) => api.delete(`/plants/${id}`, reason ? { params: { reason } } : undefined),
   restore: (id) => api.post(`/plants/${id}/restore`),
   getAISchedule: (id) => api.post(`/plants/${id}/ai-schedule`),
   getScheduleSuggestion: (id) => api.get(`/plants/${id}/schedule-suggestion`),

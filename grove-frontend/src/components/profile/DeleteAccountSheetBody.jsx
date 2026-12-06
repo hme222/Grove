@@ -3,6 +3,8 @@ import { toast } from 'sonner';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '../ui/button';
 import ConfirmDialog from '../ConfirmDialog';
+import { AppLink } from '../AppLink';
+import PlantNotesExport from './PlantNotesExport';
 import PasswordField from '../PasswordField';
 import { useAuth } from '../../contexts/AuthContext';
 import { authAPI } from '../../lib/api';
@@ -79,7 +81,7 @@ export default function DeleteAccountSheetBody() {
         body = { provider: method, id_token: idToken };
       }
       await authAPI.deleteAccount(body);
-      toast.success('Your account has been deleted.');
+      toast.success('Your account is deleted. See you next season. When you’re back, start with one plant.');
       logout();
     } catch (err) {
       setBusy(false);
@@ -96,10 +98,25 @@ export default function DeleteAccountSheetBody() {
 
   return (
     <div className="flex flex-col gap-5 font-ui text-sm text-grove-cream">
-      <div className="space-y-2 leading-relaxed">
-        <p>Deleting your account removes your plants, care history, photos, notes and anything you posted in groves or swaps. Your username can be used again.</p>
-        <p className="font-semibold">This can’t be undone.</p>
-      </div>
+      <section aria-labelledby="before-you-go" className="space-y-4">
+        <h3 id="before-you-go" className="font-plant text-lg text-grove-cream">Before you go</h3>
+        <div className="space-y-2">
+          <p>Just need a break? Your plants will be here when you’re back, and reminders can be switched off.</p>
+          <AppLink to="/settings/notifications" className="inline-flex min-h-touch items-center underline underline-offset-2">Turn off reminders instead</AppLink>
+        </div>
+        <div className="space-y-2">
+          <p className="font-semibold">Want to keep your plant notes?</p>
+          <PlantNotesExport />
+        </div>
+      </section>
+
+      <section aria-labelledby="delete-for-good" className="space-y-3">
+        <h3 id="delete-for-good" className="font-plant text-lg text-grove-cream">Delete for good</h3>
+        <div className="space-y-2 leading-relaxed">
+          <p>This removes your plants, care history, photos, notes and anything you posted in groves or swaps. Your username can be used again.</p>
+          <p className="font-semibold">This can’t be undone.</p>
+        </div>
+      </section>
 
       <PasswordField
         id="delete-password"

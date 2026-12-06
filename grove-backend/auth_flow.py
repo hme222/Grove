@@ -154,6 +154,33 @@ def _reset_message(to: str, link: str) -> EmailMessage:
     return msg
 
 
+def _deleted_message(to: str) -> EmailMessage:
+    """Sent after an account is deleted. No link on purpose: there is nothing to click, and nothing to steal."""
+    msg = EmailMessage()
+    msg["Subject"] = "Your FloraGrove account was deleted"
+    msg["From"] = os.environ.get("EMAIL_FROM", "FloraGrove <no-reply@localhost>")
+    msg["Reply-To"] = "support@floragrove.app"
+    msg["To"] = to
+    msg.set_content(
+        "Your FloraGrove account and the plants, notes and photos in it have been deleted. "
+        "You don't need to do anything.\n\n"
+        "If this wasn’t you, write to support@floragrove.app right away.\n\n"
+        "If you ever want to grow plants with us again, start with one plant. You're welcome back any time.\n"
+    )
+    return msg
+
+
+def send_account_deleted_email(to: str) -> str:
+    """Returns "sent", or "skipped" when no sender is set up (nothing is logged, so the address stays out of the logs).
+    A configured sender that fails raises, and the caller decides what that means."""
+    host = os.environ.get("EMAIL_SMTP_HOST", "").strip()
+    if not host:
+        logger.info("Account-deleted email not sent: no sender configured")
+        return "skipped"
+    _smtp_send(host, _deleted_message(to))
+    return "sent"
+
+
 def _smtp_send(host: str, msg: EmailMessage) -> None:
     """Send over a connection that checks the server's certificate. These messages carry login links, so a
     connection that isn't verified or encrypted is refused rather than used: port 465 is TLS from the start,

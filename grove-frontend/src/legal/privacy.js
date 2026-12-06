@@ -11,7 +11,7 @@ export const PRIVACY_SECTIONS = [
       'What you give us:',
       { list: [
         'Your account: email address, a username, a display name if you add one, and your password. We store only a scrambled form of your password (a hash), never the password itself.',
-        'Your plants: names, rooms, care notes, care history, reminders, goals and the photos you add.',
+        'Your plants: names, rooms, care notes, care history, reminders, goals and the photos you add, and why you archived a plant if you choose to say.',
         'Your home: the location, light and pet details you choose to enter so care advice fits.',
         'What you share with others: posts, comments, group messages and swap messages, and the plants you choose to list.',
         'An optional phone number, only if you add one for the community pact.',
@@ -73,13 +73,14 @@ export const PRIVACY_SECTIONS = [
     heading: 'Deleting your account',
     body: [
       'In the app, go to Profile and choose Delete account. You will be asked for your password, or to sign in again with Google or Apple, and then to confirm. We then delete your plants, care history, photos, posts and messages, and your account. It cannot be undone.',
+      'When it is done we send a short email to the address on the account, so you know. It has no links. If you did not do it, write to us right away.',
       'If you cannot get into the app, write to us from the email on your account and we will do it for you.',
     ],
   },
   {
     heading: 'Your choices and rights',
     body: [
-      'You can see and edit your details in the app. You can switch your profile, collection and location sharing on or off. You can turn off reminder types in Notifications.',
+      'You can see and edit your details in the app, and take your plants and care history with you as text (Profile, then Delete account, then Get my plant notes). You can switch your profile, collection and location sharing on or off. You can turn off reminder types in Notifications.',
       'Depending on where you live, including some US states, you may have the right to ask what we hold about you, to correct it, to get a copy, or to have it deleted. Write to us and we will answer within the time the law sets. We will not treat you worse for asking.',
     ],
   },

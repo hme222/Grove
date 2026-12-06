@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, Response, Request
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, Response, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from dotenv import load_dotenv
@@ -1015,6 +1015,15 @@ async def sso_sign_in(provider: str, body: SSOBody):
 
 # ============ USER ROUTES ============
 
+def _tell_them_it_was_deleted(email: str) -> None:
+    """After the response, so a slow or broken mail server can never hold up or undo a deletion. Nothing about the
+    address goes in the log."""
+    try:
+        auth_flow.send_account_deleted_email(email)
+    except Exception:
+        logger.warning("The account-deleted email could not be sent")
+
+
 class DeleteAccountBody(BaseModel):
     current_password: Optional[str] = Field(None, max_length=limits.MAX_PASSWORD)
     provider: Optional[str] = Field(None, pattern="^(google|apple)$")
@@ -1025,8 +1034,49 @@ async def delete_user_files(user_id: str):
     await run_in_threadpool(storage_mod.delete_user_files, user_id)
 
 
+@api_router.get("/users/me/export")
+async def export_my_plant_notes(current_user: dict = Depends(get_current_user)):
+    """The person's own plants and care history in plain fields, to take with them. Nothing secret (no hash, tokens,
+    provider ids, phone) and nothing of anyone else's. Photos are not included, only that care was logged."""
+    user_id = current_user['user_id']
+    rate_limit.check(f"export:user:{user_id}", rate_limit.EXPORT_USER)
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    plants = await db.plants.find({"user_id": user_id}, {"_id": 0}).to_list(2000)
+    logs = await db.care_logs.find({"user_id": user_id}, {"_id": 0}).to_list(50000)
+    by_plant: dict = {}
+    for log in logs:
+        by_plant.setdefault(log.get("plant_id"), []).append(log)
+    out = []
+    for plant in sorted(plants, key=lambda p: p.get("created_at") or ""):
+        item = {
+            "name": plant.get("nickname") or plant.get("common_name") or "",
+            "species": plant.get("common_name") or "",
+            "latin_name": plant.get("latin_name") or "",
+            "room": plant.get("room") or "",
+            "notes": plant.get("notes") or "",
+            "added": plant.get("created_at") or "",
+            "archived": bool(plant.get("is_archived")),
+            "care": [
+                {"action": l.get("action") or "", "date": l.get("logged_at") or l.get("created_at") or "", "notes": l.get("notes") or ""}
+                for l in sorted(by_plant.get(plant.get("id"), []), key=lambda l: l.get("logged_at") or l.get("created_at") or "")
+            ],
+        }
+        if plant.get("archive_reason"):
+            item["archive_reason"] = plant["archive_reason"]
+        out.append(item)
+    security_log.event("account.exported", user_id=user_id, plants=len(out))
+    return {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "account": {"username": user.get("username") or "", "display_name": user.get("display_name") or "",
+                    "email": user.get("email") or "", "joined": user.get("created_at") or ""},
+        "plants": out,
+    }
+
+
 @api_router.post("/users/me/delete")
-async def delete_my_account(body: DeleteAccountBody, current_user: dict = Depends(get_current_user)):
+async def delete_my_account(body: DeleteAccountBody, background: BackgroundTasks, current_user: dict = Depends(get_current_user)):
     """Delete the signed-in person's account and their data, for good. It asks for the password again (or, for an account
     that signs in with Google or Apple, a fresh sign-in with it) so that a borrowed phone or a stolen token is not enough."""
     user_id = current_user['user_id']
@@ -1054,6 +1104,8 @@ async def delete_my_account(body: DeleteAccountBody, current_user: dict = Depend
         logger.exception("Account deletion did not finish; the account is still there so it can be tried again")
         raise HTTPException(status_code=502, detail="We couldn't finish deleting your account. Nothing else changed. Try again in a minute.")
     security_log.event("account.deleted", user_id=user_id)
+    if user.get("email"):
+        background.add_task(_tell_them_it_was_deleted, user["email"])
     return {"deleted": True}
 
 
@@ -2531,10 +2583,20 @@ async def update_plant(plant_id: str, input: PlantUpdate, current_user: dict = D
     return serialize_doc(updated)
 
 @api_router.delete("/plants/{plant_id}")
-async def delete_plant(plant_id: str, current_user: dict = Depends(get_current_user)):
+async def delete_plant(
+    plant_id: str,
+    reason: Optional[str] = Query(None, pattern=limits.ARCHIVE_REASON_PATTERN),
+    current_user: dict = Depends(get_current_user),
+):
+    """Archive a plant. `reason` is optional (died, gave_away, moved, not_for_me, other): asked gently so the goodbye can
+    be kind, kept with the plant, and forgotten if the plant is restored."""
+    now = datetime.now(timezone.utc).isoformat()
+    changes = {"is_archived": True, "updated_at": now}
+    if reason:
+        changes.update({"archive_reason": reason, "archived_at": now})
     result = await db.plants.update_one(
         {"id": plant_id, "user_id": current_user['user_id']},
-        {"$set": {"is_archived": True, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": changes}
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="Plant not found")
@@ -2547,7 +2609,8 @@ async def restore_plant(plant_id: str, current_user: dict = Depends(get_current_
         await _require_plant_room(current_user['user_id'])
     result = await db.plants.update_one(
         {"id": plant_id, "user_id": current_user['user_id'], "is_archived": True},
-        {"$set": {"is_archived": False, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {"is_archived": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+         "$unset": {"archive_reason": "", "archived_at": ""}}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Plant not found")

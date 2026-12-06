@@ -54,3 +54,6 @@ def sniff_image_type(data: bytes) -> Optional[str]:
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
         return 'image/webp'
     return None
+
+# Why a plant was archived: asked gently, optional, one of these.
+ARCHIVE_REASON_PATTERN = r'^(died|gave_away|moved|not_for_me|other)$'

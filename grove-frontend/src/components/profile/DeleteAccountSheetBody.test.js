@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 let mockUser;
 const mockLogout = jest.fn();
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: mockUser, logout: mockLogout }) }));
-jest.mock('../../lib/api', () => ({ authAPI: { deleteAccount: jest.fn(), config: jest.fn() } }));
+jest.mock('../../lib/api', () => ({ authAPI: { deleteAccount: jest.fn(), config: jest.fn() }, userAPI: { exportData: jest.fn() } }));
+jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn() }), { virtual: true });
 jest.mock('../../lib/sso', () => ({ getProviderToken: jest.fn(), CANCELLED: 'cancelled' }));
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 
@@ -39,6 +40,19 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+});
+
+test('offers the gentler choices first: turn off reminders, or take your plant notes, before any delete control', async () => {
+  await mount();
+  const reminders = container.querySelector('a[href="/settings/notifications"]');
+  expect(reminders.textContent).toBe('Turn off reminders instead');
+  const exportButton = el('export-start');
+  const password = el('delete-password');
+  const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(reminders, password)).toBe(true);
+  expect(before(exportButton, password)).toBe(true);
+  expect(container.textContent).toMatch(/Before you go/);
+  expect(container.textContent).toMatch(/Just need a break\?/);
 });
 
 test('says plainly what goes and that it cannot be undone', async () => {
@@ -76,7 +90,7 @@ test('confirming deletes the account, signs out here and says so', async () => {
   await click(el('delete-account-confirm-confirm'));
   expect(authAPI.deleteAccount).toHaveBeenCalledWith({ current_password: 'moss-fern-71' });
   expect(mockLogout).toHaveBeenCalledTimes(1);
-  expect(toast.success).toHaveBeenCalled();
+  expect(toast.success).toHaveBeenCalledWith('Your account is deleted. See you next season. When you’re back, start with one plant.');
 });
 
 test('a wrong password shows the reason at the field, keeps the account and puts focus back', async () => {

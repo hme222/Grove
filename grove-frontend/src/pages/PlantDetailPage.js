@@ -4,10 +4,6 @@ import Loading from '../components/Loading';
 import { checkInterval } from '../lib/careCopy';
 import NotFoundPage from './NotFoundPage';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '../components/ui/alert-dialog';
 import BackButton from '../components/BackButton';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { plantAPI, roomAPI } from '../lib/api';
@@ -25,6 +21,8 @@ import { useFirstCareCelebration } from '../nook/useFirstCareCelebration';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { toast } from 'sonner';
+import ArchivePlantDialog from '../components/ArchivePlantDialog';
+import { farewellFor } from '../lib/plantGoodbye';
 import { Droplets, Sparkles, Camera, Archive, Share2, X, BookOpen, Info } from 'lucide-react';
 import IconCircle from '../components/IconCircle';
 import ShareCardSheet from '../components/ShareCardSheet';
@@ -195,10 +193,10 @@ export default function PlantDetailPage() {
 
   const [archiveOpen, setArchiveOpen] = useState(false);
   const archiveBtnRef = React.useRef(null);
-  const handleArchive = async () => {
+  const handleArchive = async (reason) => {
     try {
-      await plantAPI.delete(plantId);
-      toast.success('Plant archived', {
+      await plantAPI.delete(plantId, reason);
+      toast.success(farewellFor(plant?.nickname || plant?.common_name, reason), {
         action: {
           label: 'Undo',
           onClick: async () => {
@@ -540,20 +538,13 @@ export default function PlantDetailPage() {
         </Tabs>
       </div>
 
-      <AlertDialog open={archiveOpen} onOpenChange={setArchiveOpen}>
-        <AlertDialogContent data-testid="archive-dialog" onCloseAutoFocus={(e) => { e.preventDefault(); archiveBtnRef.current?.focus(); }}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive {plant?.nickname || plant?.common_name || 'this plant'}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              It leaves your collection and your Today list. Its care history and photos are kept, and you can undo this right after.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid="archive-cancel" variant="default">Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="outline" data-testid="archive-confirm" onClick={handleArchive}><Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />Archive</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ArchivePlantDialog
+        open={archiveOpen}
+        onOpenChange={setArchiveOpen}
+        plantName={plant?.nickname || plant?.common_name}
+        onArchive={handleArchive}
+        onCloseAutoFocus={(e) => { e.preventDefault(); archiveBtnRef.current?.focus(); }}
+      />
 
       <ShareCardSheet open={shareOpen} onClose={() => setShareOpen(false)} plant={plant} logs={mergedTimeline} photoSrc={photoUrl} initialKind={shareFrom.kind} leafAt={shareFrom.leafAt} />
       <CareLogModal
