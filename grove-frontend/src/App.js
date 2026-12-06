@@ -53,6 +53,8 @@ import SwapChatPage from "./pages/SwapChatPage";
 import WishlistPage from "./pages/WishlistPage";
 import NotificationPreferencesPage from "./pages/NotificationPreferencesPage";
 import WaitlistPage from "./pages/WaitlistPage";
+import PrivacyPage from "./pages/PrivacyPage";
+import TermsPage from "./pages/TermsPage";
 import BottomNav from "./components/BottomNav";
 import { HelpSheetProvider } from "./components/help/HelpSheet";
 import PipPeek from "./components/help/PipPeek";
@@ -305,6 +307,8 @@ function AppRoutes() {
         <Route path="/bouquet/:slug" element={<PublicBouquetPage />} />
         <Route path="/first-run" element={user ? null : <Navigate to="/login" replace />} />
         <Route path="/waitlist" element={<WaitlistPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
 
         {/* Signed in, full screen with no tab bar (see Deliberate departures in design/README.md). */}
         <Route element={<ProtectedFullScreen withHelp />}>

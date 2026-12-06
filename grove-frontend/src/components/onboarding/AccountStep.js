@@ -204,6 +204,12 @@ export default function AccountStep({ config, onBack, onDone }) {
         )}
 
         <div className="mt-auto space-y-2 pt-8">
+          <p data-testid="signup-legal" className="text-center font-ui text-sm text-grove-cream">
+            By creating an account, you accept our{' '}
+            <AppLink to="/terms" className="inline-flex min-h-touch items-center underline underline-offset-2">Terms of Use</AppLink>
+            {' '}and{' '}
+            <AppLink to="/privacy" className="inline-flex min-h-touch items-center underline underline-offset-2">Privacy Policy</AppLink>.
+          </p>
           <button
             type="submit"
             disabled={busy || !!ssoBusy}

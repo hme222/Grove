@@ -260,6 +260,15 @@ test('an email that is already registered offers sign in, and stays on the step'
   expect(q('onboarding-account')).not.toBeNull();
 });
 
+test('sign-up says that creating an account accepts the terms and links both, as real links', async () => {
+  await mount();
+  await toAccount();
+  const note = q('signup-legal');
+  expect(note.textContent).toMatch(/by creating an account/i);
+  expect(note.querySelector('a[href="/terms"]')).not.toBeNull();
+  expect(note.querySelector('a[href="/privacy"]')).not.toBeNull();
+});
+
 test('a password the server refuses is explained at the password field, in the server’s words', async () => {
   const msg = 'That password is too common. Try a few unrelated words, or a longer one.';
   auth.register.mockRejectedValue({ response: { status: 422, data: { detail: [{ loc: ['body', 'password'], msg: `Value error, ${msg}`, type: 'value_error' }] } } });
