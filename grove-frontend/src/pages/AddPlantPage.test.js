@@ -119,3 +119,17 @@ test('four or fewer matches show no "showing" line', async () => {
   expect(container.querySelectorAll('[data-testid="species-option"]')).toHaveLength(4);
   expect(q('species-more')).toBeNull();
 });
+
+
+test('the name field asks what you want to call it, says it is optional and why, and the label is its accessible name', async () => {
+  await mount();
+  await typeSearch('spider');
+  await settle();
+  await act(async () => { q('species-option').click(); });
+  const input = q('plant-nickname-input');
+  const label = container.querySelector(`label[for="${input.id}"]`);
+  expect(label.textContent).toBe('What do you want to call it?');
+  expect(input.getAttribute('aria-label')).toBeNull(); // the visible label names it, so voice control can say the words on screen
+  const hint = container.querySelector(`#${input.getAttribute('aria-describedby')}`);
+  expect(hint.textContent).toBe('Optional. A name makes it easier to notice when it needs you.');
+});

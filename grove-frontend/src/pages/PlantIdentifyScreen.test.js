@@ -99,3 +99,21 @@ test('a Pro account sees no counter', async () => {
   expect(q('identify-review')).not.toBeNull();
   expect(q('identify-free-left')).toBeNull();
 });
+
+
+test('the result says we can be wrong and how to change it, whether we are sure or not', async () => {
+  plantAPI.upload.mockResolvedValue({ data: { path: 'p/1.jpg' } });
+  plantAPI.identify.mockResolvedValue({ data: GOOD });
+  await mount();
+  await pickPhoto();
+  expect(q('identify-correct').textContent).toBe('We can be wrong. If this doesn’t look like your plant, tap a line below to change it.');
+});
+
+test('a low-confidence guess carries the same invitation to correct it', async () => {
+  plantAPI.upload.mockResolvedValue({ data: { path: 'p/1.jpg' } });
+  plantAPI.identify.mockResolvedValue({ data: { ...GOOD, confidence: 0.4 } });
+  await mount();
+  await pickPhoto();
+  expect(q('identify-low-conf')).not.toBeNull();
+  expect(q('identify-correct')).not.toBeNull();
+});

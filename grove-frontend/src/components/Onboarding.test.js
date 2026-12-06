@@ -260,6 +260,14 @@ test('an email that is already registered offers sign in, and stays on the step'
   expect(q('onboarding-account')).not.toBeNull();
 });
 
+test('the sign-up promise says what is true: plants and photos are yours and the data is not sold, never that nothing is shared', async () => {
+  await mount();
+  await toAccount();
+  const intro = container.querySelector('[data-testid="onboarding-account"]').textContent;
+  expect(intro).toContain('Your plants and photos are yours. We don’t sell your data.');
+  expect(intro).not.toMatch(/never share/i);
+});
+
 test('sign-up says that creating an account accepts the terms and links both, as real links', async () => {
   await mount();
   await toAccount();

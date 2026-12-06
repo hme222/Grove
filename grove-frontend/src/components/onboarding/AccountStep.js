@@ -97,7 +97,7 @@ export default function AccountStep({ config, onBack, onDone }) {
       stepLabel="Your account"
       onBack={onBack}
       heading="Create your FloraGrove account"
-      intro="We never share your details."
+      intro="Your plants and photos are yours. We don’t sell your data."
       testId="onboarding-account"
     >
       {providers.length > 0 && (

@@ -54,6 +54,7 @@ import WishlistPage from "./pages/WishlistPage";
 import NotificationPreferencesPage from "./pages/NotificationPreferencesPage";
 import WaitlistPage from "./pages/WaitlistPage";
 import PrivacyPage from "./pages/PrivacyPage";
+import SlowStartNote from "./components/SlowStartNote";
 import TermsPage from "./pages/TermsPage";
 import BottomNav from "./components/BottomNav";
 import { HelpSheetProvider } from "./components/help/HelpSheet";
@@ -66,17 +67,6 @@ import CareLayout from "./components/CareLayout";
 import LoadError from "./components/LoadError";
 import { Analytics } from "@vercel/analytics/react";
 import ErrorBoundary from "./components/ErrorBoundary";
-
-// The free server sleeps when quiet, so the first open can take about a minute. Say so.
-function SlowStartNote() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setSlow(true), 6000);
-    return () => clearTimeout(t);
-  }, []);
-  if (!slow) return null;
-  return <p className="mt-2 font-ui text-sm text-grove-sage" data-testid="slow-start">Waking up. The first open after a quiet spell can take about a minute.</p>;
-}
 
 // The spinner only appears if loading takes a moment, so a quick start never flashes it.
 function LoadingScreen() {

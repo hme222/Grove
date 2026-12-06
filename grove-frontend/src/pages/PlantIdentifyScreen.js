@@ -310,6 +310,9 @@ export default function PlantIdentifyScreen({ onSwitchToManual }) {
           <span className="font-semibold">Why: </span>
           {identifyWhy(identified)}
         </p>
+        <p data-testid="identify-correct" className="font-ui text-xs text-grove-cream mt-1 leading-snug">
+          We can be wrong. If this doesn’t look like your plant, tap a line below to change it.
+        </p>
         {lowConf && identified?.message && (
           <p className="italic font-ui text-xs font-medium text-grove-sage mt-2">"{identified.message}"</p>
         )}

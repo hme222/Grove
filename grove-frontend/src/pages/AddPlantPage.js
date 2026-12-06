@@ -362,8 +362,9 @@ function ManualEntryFlow({ onBack, presetSpeciesId, presetName, focusSearch }) {
               </>
             )}
             <div>
-              <label htmlFor="addplant-nickname" className="font-ui text-xs text-grove-cream block mb-1.5">Nickname</label>
-              <input id="addplant-nickname" aria-label="Nickname"
+              <label htmlFor="addplant-nickname" className="font-ui text-xs text-grove-cream block mb-1.5">What do you want to call it?</label>
+              <input id="addplant-nickname"
+                aria-describedby="addplant-nickname-hint"
                 type="text"
                 value={formData.nickname}
                 onChange={(e) => setFormData(prev => ({...prev, nickname: e.target.value}))}
@@ -371,6 +372,7 @@ function ManualEntryFlow({ onBack, presetSpeciesId, presetName, focusSearch }) {
                 className="w-full bg-grove-forest border-hairline border-grove-moss rounded-inset px-4 py-3 text-sm font-ui text-grove-cream placeholder:text-grove-sage focus:outline-none focus:ring-2 focus:ring-grove-lime"
                 placeholder="A name for it"
               />
+              <p id="addplant-nickname-hint" className="mt-1.5 font-ui text-sm text-grove-sage">Optional. A name makes it easier to notice when it needs you.</p>
             </div>
             <div>
               <p id="addplant-room-label" className="font-ui text-xs text-grove-cream block mb-1.5">Room</p>
