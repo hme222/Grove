@@ -21,6 +21,7 @@ RESET_IP = (10, 3600)
 REFRESH_IP = (60, 60)
 WAITLIST_IP = (10, 3600)
 UPLOAD_USER = (60, 600)  # photo uploads per signed-in account: a real person adds a few at a time, a script adds hundreds
+DELETE_USER = (5, 600)  # wrong passwords typed into the delete-account form, per signed-in account
 EMAIL_CHANGE_USER = (5, 600)  # password guesses made through the change-email form, per signed-in account
 
 _MAX_KEYS = 20000

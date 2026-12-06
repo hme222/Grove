@@ -184,6 +184,21 @@ test('Help goes to /help and About opens the mission sheet', async () => {
   expect(document.activeElement).toBe(el('profile-about-tile'));
 });
 
+test('Delete account sits below Sign out, opens its own sheet and gives focus back on close', async () => {
+  await mount();
+  const logout = el('profile-logout-button');
+  const del = el('profile-delete-account-button');
+  expect(del.textContent).toContain('Delete account');
+  expect(logout.compareDocumentPosition(del) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async () => { del.focus(); del.click(); });
+  await act(async () => {});
+  expect(el('delete-account-sheet-title').textContent).toBe('Delete account');
+  expect(el('delete-password')).not.toBeNull();
+  expect(mockLogout).not.toHaveBeenCalled();
+  await pressEscape('delete-account-sheet');
+  expect(document.activeElement).toBe(del);
+});
+
 test('admin rows show only for admins, below Sign out', async () => {
   await mount();
   expect(el('profile-replay-onboarding-button')).toBeNull();

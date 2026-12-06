@@ -20,6 +20,11 @@ def matches(doc, flt):
                 return False
             if "$gte" in value and not (doc.get(key) is not None and doc.get(key) >= value["$gte"]):
                 return False
+            if "$regex" in value:
+                import re
+                flags = re.I if "i" in value.get("$options", "") else 0
+                if not isinstance(doc.get(key), str) or not re.search(value["$regex"], doc[key], flags):
+                    return False
             if "$gt" in value and not (doc.get(key) is not None and doc.get(key) > value["$gt"]):
                 return False
         elif doc.get(key) != value:
@@ -66,6 +71,11 @@ class _Result:
         self.modified_count = n
 
 
+class _Deleted:
+    def __init__(self, n):
+        self.deleted_count = n
+
+
 class Collection:
     def __init__(self):
         self.docs = []
@@ -90,6 +100,21 @@ class Collection:
         for doc in [d for d in self.docs if matches(d, flt)]:
             for key, value in update.get("$set", {}).items():
                 _set_path(doc, key, value)
+            for key in update.get("$unset", {}):
+                doc.pop(key, None)
+            for key, value in update.get("$inc", {}).items():
+                doc[key] = doc.get(key, 0) + value
+
+    async def delete_many(self, flt):
+        gone = [d for d in self.docs if matches(d, flt)]
+        self.docs[:] = [d for d in self.docs if not matches(d, flt)]
+        return _Deleted(len(gone))
+
+    async def delete_one(self, flt):
+        doc = await self.find_one(flt)
+        if doc is not None:
+            self.docs.remove(doc)
+        return _Deleted(0 if doc is None else 1)
 
     async def count_documents(self, flt):
         return sum(1 for d in self.docs if matches(d, flt))

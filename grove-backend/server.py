@@ -6,6 +6,7 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import hmac
+from starlette.concurrency import run_in_threadpool
 import logging
 import re
 import uuid
@@ -50,6 +51,8 @@ async def get_optional_user(request: Request) -> Optional[dict]:
         return None
 
 from storage import init_storage, put_object, get_object, generate_storage_path, owns_path
+import storage as storage_mod
+import account_deletion
 from room_light import light_fit, normalize_light
 from species_lookup import lookup as species_lookup_value, name_index as species_name_index, search_query as species_search_query
 from ai_service import (
@@ -616,6 +619,14 @@ async def _find_user_by_email(typed) -> Optional[dict]:
 _DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
 
 
+def _own_account(user: dict) -> dict:
+    """The account as its owner is shown it: no password hash, no provider ids, and which providers it signs in with."""
+    out = {k: v for k, v in user.items()
+           if k not in ('password_hash', '_id') and not (k.startswith('sso_') and k.endswith('_sub'))}
+    out['sign_in_providers'] = [p for p in ('google', 'apple') if user.get(f'sso_{p}_sub')]
+    return out
+
+
 async def _register_account(input: RegisterInput, sso_provider: Optional[str] = None):
     input.email = _normalize_email(input.email)
     if not input.username:
@@ -669,7 +680,7 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
             await _send_confirmation(user)
         except Exception:
             logger.exception("Could not send the confirmation email at sign-up")
-    user_safe = {k: v for k, v in user.items() if k != 'password_hash' and k != '_id'}
+    user_safe = _own_account(user)
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
 @api_router.post("/auth/login", dependencies=[Depends(rate_limit.by_ip("login", rate_limit.LOGIN_IP))])
@@ -693,7 +704,7 @@ async def login(input: LoginInput, request: Request):
     access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
     security_log.event("auth.login.success", user_id=user['id'], ip=rate_limit.client_ip(request))
-    user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    user_safe = serialize_doc(_own_account(user))
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
 @api_router.post("/auth/refresh", dependencies=[Depends(rate_limit.by_ip("refresh", rate_limit.REFRESH_IP))])
@@ -751,7 +762,7 @@ async def test_login():
         })
     access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
-    user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    user_safe = serialize_doc(_own_account(user))
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token}
 
 
@@ -999,10 +1010,52 @@ async def sso_sign_in(provider: str, body: SSOBody):
         is_new = True
     access_token = create_access_token(user['id'], user['email'], user.get('token_version', 0))
     refresh_token = create_refresh_token(user['id'], user.get('token_version', 0))
-    user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    user_safe = serialize_doc(_own_account(user))
     return {"user": user_safe, "access_token": access_token, "refresh_token": refresh_token, "is_new": is_new}
 
 # ============ USER ROUTES ============
+
+class DeleteAccountBody(BaseModel):
+    current_password: Optional[str] = Field(None, max_length=limits.MAX_PASSWORD)
+    provider: Optional[str] = Field(None, pattern="^(google|apple)$")
+    id_token: Optional[str] = Field(None, max_length=4000)  # a fresh Google or Apple sign-in, for accounts with no password
+
+
+async def delete_user_files(user_id: str):
+    await run_in_threadpool(storage_mod.delete_user_files, user_id)
+
+
+@api_router.post("/users/me/delete")
+async def delete_my_account(body: DeleteAccountBody, current_user: dict = Depends(get_current_user)):
+    """Delete the signed-in person's account and their data, for good. It asks for the password again (or, for an account
+    that signs in with Google or Apple, a fresh sign-in with it) so that a borrowed phone or a stolen token is not enough."""
+    user_id = current_user['user_id']
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    rate_limit.check_failures(f"delete:user:{user_id}", rate_limit.DELETE_USER)
+    refused = HTTPException(status_code=403, detail="We couldn't confirm it's you. Check your password and try again.")
+    proven = bool(body.current_password) and bool(user.get("password_hash")) and verify_password(body.current_password, user["password_hash"])
+    if not proven and body.provider and body.id_token:
+        # An account made through Google or Apple holds a password nobody knows; a fresh sign-in with that provider counts.
+        try:
+            claims = sso_mod.verify_id_token(body.provider, body.id_token)
+            known = user.get(f"sso_{body.provider}_sub")
+            proven = bool(known) and hmac.compare_digest(str(known), str(claims.get("sub")))
+        except sso_mod.SSOError:
+            proven = False
+    if not proven:
+        rate_limit.record_failure(f"delete:user:{user_id}", rate_limit.DELETE_USER)
+        security_log.event("account.delete_refused", logging.WARNING, user_id=user_id)
+        raise refused
+    try:
+        await account_deletion.delete_account(db, user_id, user.get("email") or "", delete_user_files)
+    except Exception:
+        logger.exception("Account deletion did not finish; the account is still there so it can be tried again")
+        raise HTTPException(status_code=502, detail="We couldn't finish deleting your account. Nothing else changed. Try again in a minute.")
+    security_log.event("account.deleted", user_id=user_id)
+    return {"deleted": True}
+
 
 @api_router.get("/users/me")
 async def get_me(current_user: dict = Depends(get_current_user)):
@@ -1013,7 +1066,7 @@ async def get_me(current_user: dict = Depends(get_current_user)):
     if user.get('onboarding_complete') is not True and await db.plants.count_documents({"user_id": user['id'], "is_archived": {"$ne": True}}) > 0:
         await db.users.update_one({"id": user['id']}, {"$set": {"onboarding_complete": True}})
         user['onboarding_complete'] = True
-    user_safe = serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    user_safe = serialize_doc(_own_account(user))
     return user_safe
 
 class UserUpdate(BaseModel):
@@ -1097,7 +1150,7 @@ async def update_me(input: UserUpdate, current_user: dict = Depends(get_current_
     updates['updated_at'] = datetime.now(timezone.utc).isoformat()
     await db.users.update_one({"id": current_user['user_id']}, {"$set": updates})
     user = await db.users.find_one({"id": current_user['user_id']})
-    return serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    return serialize_doc(_own_account(user))
 
 # Phase 14C — Public zone lookup endpoint (used by the Profile UI to preview
 # the zone before the user confirms saving).
@@ -6043,7 +6096,7 @@ async def admin_verify_user(
     security_log.event("admin.verify_user", actor_id=current_user['user_id'], target_id=user_id, fields=changed)
     await db.users.update_one({"id": user_id}, {"$set": updates})
     user = await db.users.find_one({"id": user_id})
-    return serialize_doc({k: v for k, v in user.items() if k != 'password_hash'})
+    return serialize_doc(_own_account(user))
 
 def _shown(user: Optional[dict], field: str, viewer_id: Optional[str] = None) -> str:
     """A display name or avatar as another person may see it. Only people who made their profile public show them;

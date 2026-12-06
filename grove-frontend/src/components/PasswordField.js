@@ -6,7 +6,7 @@ const inputClass = 'w-full rounded-inset border-hairline border-grove-fernLine b
 // The one password field: label above, input, then a 44px "Show" / "Hide" word button. Sign up, sign in
 // and reset all use it, so the control looks and reads the same wherever someone types a password.
 export default function PasswordField({
-  id, label, value, onChange, autoComplete, placeholder, testId, toggleTestId, invalid, describedBy, required, className,
+  id, label, value, onChange, autoComplete, placeholder, testId, toggleTestId, invalid, describedBy, required, className, inputRef,
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -15,6 +15,7 @@ export default function PasswordField({
       <div className="flex gap-2">
         <input
           id={id}
+          ref={inputRef}
           type={show ? 'text' : 'password'}
           autoComplete={autoComplete}
           value={value}

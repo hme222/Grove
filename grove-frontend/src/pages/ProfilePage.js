@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LogOut, HelpCircle, Info, RefreshCw, Settings, BookOpen, RotateCcw, Sprout, Home, Leaf, Bell, ChevronRight } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { buttonVariants } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
 import { useAuth } from '../contexts/AuthContext';
 import { notificationAPI } from '../lib/api';
 import { usePipPrefs } from '../lib/pipPrefs';
@@ -14,6 +14,7 @@ import CareStyleSheetBody from '../components/profile/CareStyleSheetBody';
 import HomeSheetBody from '../components/profile/HomeSheetBody';
 import PipSheetBody from '../components/profile/PipSheetBody';
 import AboutSheetBody from '../components/profile/AboutSheetBody';
+import DeleteAccountSheetBody from '../components/profile/DeleteAccountSheetBody';
 import tileStates from '../components/profile/tileStates';
 
 // Six tiles. Lessons and Notifications go to their own pages; the rest open a settings sheet.
@@ -32,6 +33,7 @@ const SHEETS = [
   { id: 'home', title: 'Your home', Body: HomeSheetBody },
   { id: 'pip', title: 'Pip', Body: PipSheetBody },
   { id: 'about', title: 'About FloraGrove', Body: AboutSheetBody },
+  { id: 'delete-account', title: 'Delete account', Body: DeleteAccountSheetBody },
 ];
 
 const ROW = cn(buttonVariants({ variant: 'outline' }), 'flex w-full justify-start');
@@ -129,6 +131,17 @@ export default function ProfilePage() {
           <LogOut className="h-4 w-4" aria-hidden="true" />
           Sign out
         </button>
+
+        <Button
+          type="button"
+          variant="link"
+          ref={openers.current['delete-account']}
+          onClick={() => setOpenSheet('delete-account')}
+          data-testid="profile-delete-account-button"
+          className="mx-auto text-grove-sage underline hover:text-grove-cream"
+        >
+          Delete account
+        </Button>
 
         {isPro && FLORIST_ENABLED && (
           <div className="rounded-card border-hairline border-grove-moss bg-grove-canopy p-5">

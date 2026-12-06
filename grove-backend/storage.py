@@ -59,6 +59,19 @@ def get_object(path: str) -> tuple:
     return stream.read(), content_type
 
 
+def delete_user_files(user_id: str) -> int:
+    """Remove every stored file in this person's upload folder. Returns how many were removed. Safe to repeat."""
+    import re
+    bucket = init_storage()
+    if not bucket:
+        raise Exception("Storage not initialized")
+    removed = 0
+    for old in bucket.find({"filename": {"$regex": f"/uploads/{re.escape(user_id)}/"}}):
+        bucket.delete(old._id)
+        removed += 1
+    return removed
+
+
 def owns_path(path: str, user_id: str) -> bool:
     """Whether a stored file sits in this person's own upload folder: <anything>/uploads/<user id>/<file>.
     The app prefix is not part of the test, so a rename of it can never lock someone out of their own photos."""

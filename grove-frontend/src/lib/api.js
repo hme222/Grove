@@ -58,6 +58,8 @@ export const authAPI = {
   forgotPassword: (email) => api.post('/auth/password/forgot', { email }),
   resetPassword: (token, password) => api.post('/auth/password/reset', { token, password }),
   changeEmail: (email) => api.post('/auth/email/change', { email }),
+  // Deletes the signed-in account for good. Body: { current_password } or { provider, id_token } for a Google or Apple account.
+  deleteAccount: (data) => api.post('/users/me/delete', data),
 };
 
 // Users
