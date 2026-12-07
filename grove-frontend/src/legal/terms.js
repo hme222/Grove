@@ -38,6 +38,13 @@ export const TERMS_SECTIONS = [
     ],
   },
   {
+    heading: 'Reporting and blocking',
+    body: [
+      'You can report any post, comment, message, person or grove with the Report button next to it, and block someone from the same place. Blocked people and you stop seeing each other’s posts, messages and swaps. You can undo a block in Profile under Blocked people.',
+      'We look at reports. We may remove content, hide a grove, or close accounts that break these rules. We also use a short filter that refuses a few words that are never acceptable, such as slurs and threats. We will not catch everything, so please report what you see. [TO CONFIRM: how quickly you aim to review a report, such as within 24 hours]',
+    ],
+  },
+  {
     heading: 'Swaps and meeting people',
     body: [
       'Swaps and groves let members arrange plant swaps with each other. We are not part of any swap and do not check members or plants. Meet in public places, use your judgment, and follow the laws on moving plants, including limits on invasive or protected species. Any swap is between you and the other person.',

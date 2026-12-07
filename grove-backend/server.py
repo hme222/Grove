@@ -34,13 +34,18 @@ logging.getLogger("uvicorn.access").addFilter(security_log.RedactFileToken())
 _header_user = get_current_user  # reads and checks the token; the wrappers below also check the account
 
 
+SUSPENDED_MESSAGE = "This account has been suspended. Write to support@floragrove.app if you think that is a mistake."
+
+
 async def get_current_user(request: Request) -> dict:
     """The signed-in user. Beyond the token itself, the account must still exist and its token_version must match,
     so a password reset, signing out everywhere or an email change ends access tokens as well as refresh tokens."""
     payload = await _header_user(request)
-    user = await db.users.find_one({"id": payload.get("user_id")}, {"_id": 0, "token_version": 1, "id": 1})
+    user = await db.users.find_one({"id": payload.get("user_id")}, {"_id": 0, "token_version": 1, "id": 1, "suspended": 1})
     if not user or payload.get("tv", 0) != user.get("token_version", 0):
         raise HTTPException(status_code=401, detail="Session ended. Please sign in again.")
+    if user.get("suspended"):
+        raise HTTPException(status_code=403, detail=SUSPENDED_MESSAGE)
     return payload
 
 
@@ -53,6 +58,8 @@ async def get_optional_user(request: Request) -> Optional[dict]:
 from storage import init_storage, put_object, get_object, generate_storage_path, owns_path
 import storage as storage_mod
 import account_deletion
+import moderation
+import content_filter
 from room_light import light_fit, normalize_light
 from species_lookup import lookup as species_lookup_value, name_index as species_name_index, search_query as species_search_query
 from ai_service import (
@@ -696,6 +703,8 @@ async def login(input: LoginInput, request: Request):
         rate_limit.record_failure(email_key, rate_limit.LOGIN_EMAIL)
         security_log.event("auth.login.failure", logging.WARNING, email=security_log.mask_email(input.email), ip=rate_limit.client_ip(request))
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if user.get('suspended'):
+        raise HTTPException(status_code=403, detail=SUSPENDED_MESSAGE)
     lowercase = user['email'].lower()
     if user['email'] != lowercase and not await db.users.find_one({"email": lowercase}):
         # An older account stored with capitals is tidied the first time it signs in.
@@ -713,6 +722,8 @@ async def refresh_token(input: RefreshInput):
     user = await db.users.find_one({"id": payload['user_id']})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if user.get('suspended'):
+        raise HTTPException(status_code=403, detail=SUSPENDED_MESSAGE)
     # A password reset raises token_version, so a session that was open before it can't be refreshed.
     if payload.get('tv', 0) != user.get('token_version', 0):
         security_log.event("auth.refresh.rejected", logging.WARNING, user_id=user['id'], reason="session_ended")
@@ -995,6 +1006,8 @@ async def sso_sign_in(provider: str, body: SSOBody):
         if user:
             # Same person, same verified address, and an address that was confirmed: sign them in to their account.
             await db.users.update_one({"id": user["id"]}, {"$set": {identity_key: claims["sub"]}})
+    if user and user.get('suspended'):
+        raise HTTPException(status_code=403, detail=SUSPENDED_MESSAGE)
     is_new = False
     if not user:
         if not claims["email"] or not claims["email_verified"]:
@@ -1032,6 +1045,193 @@ class DeleteAccountBody(BaseModel):
 
 async def delete_user_files(user_id: str):
     await run_in_threadpool(storage_mod.delete_user_files, user_id)
+
+
+# ============ BLOCKING AND REPORTING ============
+
+@api_router.post("/users/{user_id}/block")
+async def block_user(user_id: str, current_user: dict = Depends(get_current_user)):
+    """Hide a person, and be hidden from them. Quiet: nothing tells them. Any swap in progress with them is cancelled."""
+    me = current_user['user_id']
+    if user_id == me:
+        raise HTTPException(status_code=400, detail="You can't block yourself.")
+    if not await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=404, detail="Person not found")
+    if not await db.blocks.find_one({"user_id": me, "blocked_id": user_id}):
+        await db.blocks.insert_one({"id": str(uuid.uuid4()), "user_id": me, "blocked_id": user_id,
+                                    "created_at": datetime.now(timezone.utc).isoformat()})
+    now = datetime.now(timezone.utc).isoformat()
+    await db.swaps.update_many(
+        {"$or": [{"user_a": me, "user_b": user_id}, {"user_a": user_id, "user_b": me}],
+         "status": {"$in": ["matched", "messaging", "confirmed"]}},
+        {"$set": {"status": "cancelled", "updated_at": now}},
+    )
+    await db.swap_interests.delete_many(
+        {"$or": [{"user_id": me, "owner_id": user_id}, {"user_id": user_id, "owner_id": me}], "status": "pending"})
+    security_log.event("user.blocked", user_id=me, blocked_id=user_id)
+    return {"blocked": True, "user_id": user_id}
+
+
+@api_router.delete("/users/{user_id}/block")
+async def unblock_user(user_id: str, current_user: dict = Depends(get_current_user)):
+    await db.blocks.delete_many({"user_id": current_user['user_id'], "blocked_id": user_id})
+    return {"blocked": False, "user_id": user_id}
+
+
+@api_router.get("/users/me/blocks")
+async def my_blocks(current_user: dict = Depends(get_current_user)):
+    me = current_user['user_id']
+    out = []
+    async for b in db.blocks.find({"user_id": me}):
+        person = await db.users.find_one({"id": b["blocked_id"]})
+        if person:
+            out.append({"user_id": person["id"], "username": person.get("username", ""),
+                        "display_name": _shown(person, 'display_name', me), "blocked_at": b.get("created_at")})
+    return {"blocked": out}
+
+
+def _tell_support_about_report(report: dict) -> None:
+    """After the response, so a slow or broken mail server can never hold up or lose a report. Nothing the report
+    says goes in the log."""
+    try:
+        auth_flow.send_report_notice_email(report)
+    except Exception:
+        logger.warning("The report notice could not be emailed to support")
+
+
+class ReportBody(BaseModel):
+    target_type: Literal["post", "comment", "grove_message", "swap_message", "user", "grove"]
+    target_id: str = Field(min_length=1, max_length=100)
+    reason: Literal["spam", "harassment", "inappropriate", "unsafe", "impersonation", "other"]
+    details: Optional[str] = Field(None, max_length=500)
+
+
+async def _report_target(body: ReportBody, me: str):
+    """Who wrote it and what it said, for something the reporter can actually see. Anything else is 'not found'."""
+    if body.target_type == "post":
+        post = await _post_visible_or_404(body.target_id, me)
+        return post['user_id'], (post.get('caption') or '')
+    if body.target_type == "comment":
+        comment = await db.comments.find_one({"id": body.target_id})
+        if not comment:
+            raise HTTPException(status_code=404, detail="Not found")
+        await _post_visible_or_404(comment['post_id'], me)
+        return comment['user_id'], (comment.get('body') or '')
+    if body.target_type == "grove_message":
+        message = await db.grove_messages.find_one({"id": body.target_id})
+        if not message or message.get('is_deleted'):
+            raise HTTPException(status_code=404, detail="Not found")
+        await _require_grove_membership(message['grove_id'], me)
+        return message['user_id'], (message.get('body') or '')
+    if body.target_type == "swap_message":
+        message = await db.swap_messages.find_one({"id": body.target_id})
+        swap = message and await db.swaps.find_one({"id": message['swap_id'], "$or": [{"user_a": me}, {"user_b": me}]})
+        if not message or not swap:
+            raise HTTPException(status_code=404, detail="Not found")
+        return message['sender_id'], (message.get('body') or '')
+    if body.target_type == "grove":
+        grove = await _grove_readable_or_404(body.target_id, me)
+        return grove.get('created_by'), f"{grove.get('name', '')}\n{grove.get('description', '')}".strip()
+    person = await db.users.find_one({"id": body.target_id}, {"_id": 0, "id": 1})
+    if not person:
+        raise HTTPException(status_code=404, detail="Not found")
+    return person['id'], ''
+
+
+@api_router.post("/reports")
+async def create_report(body: ReportBody, background: BackgroundTasks, current_user: dict = Depends(get_current_user)):
+    """Tell us about a post, comment, message or person. It goes in a queue an admin works through. The answer carries the
+    author's id so the screen can offer to block them."""
+    me = current_user['user_id']
+    rate_limit.check(f"report:user:{me}", rate_limit.REPORT_USER)
+    author_id, snapshot = await _report_target(body, me)
+    if author_id == me:
+        raise HTTPException(status_code=400, detail="That one is yours, so there's nothing to report.")
+    existing = await db.reports.find_one({"reporter_id": me, "target_type": body.target_type, "target_id": body.target_id, "status": "open"})
+    if existing:
+        return {"reported": True, "already_reported": True, "id": existing['id'], "user_id": author_id}
+    report = {
+        "id": str(uuid.uuid4()), "reporter_id": me, "target_type": body.target_type, "target_id": body.target_id,
+        "target_user_id": author_id, "reason": body.reason, "details": (body.details or '').strip(),
+        "snapshot": snapshot[:500],  # what it said when it was reported, kept even if it is edited or deleted
+        "status": "open", "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.reports.insert_one(report)
+    security_log.event("report.created", reporter_id=me, target_type=body.target_type, target_user_id=author_id, report_id=report['id'])
+    background.add_task(_tell_support_about_report, dict(report))
+    return {"reported": True, "already_reported": False, "id": report['id'], "user_id": author_id}
+
+
+async def _require_admin(current_user: dict) -> dict:
+    admin = await db.users.find_one({"id": current_user['user_id']})
+    if not admin or not admin.get('is_admin'):
+        _deny_admin(current_user)
+    return admin
+
+
+@api_router.get("/admin/reports")
+async def admin_list_reports(status: Literal["open", "resolved"] = "open", current_user: dict = Depends(get_current_user)):
+    await _require_admin(current_user)
+    rows = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", 1).to_list(200)
+    return {"reports": [serialize_doc(r) for r in rows]}
+
+
+class ResolveReportBody(BaseModel):
+    action: Literal["dismiss", "remove_content", "suspend_user"]
+    note: Optional[str] = Field(None, max_length=500)
+
+
+async def _remove_reported_content(report: dict):
+    kind, target = report['target_type'], report['target_id']
+    if kind == "post":
+        for name in ("comments", "kudos", "reactions"):
+            await getattr(db, name).delete_many({"post_id": target})
+        await db.posts.delete_one({"id": target})
+    elif kind == "comment":
+        comment = await db.comments.find_one({"id": target})
+        if comment:
+            await db.comments.delete_one({"id": target})
+            await db.posts.update_one({"id": comment['post_id']}, {"$inc": {"comment_count": -1}})
+    elif kind == "grove_message":
+        now = datetime.now(timezone.utc).isoformat()
+        await db.grove_messages.update_one({"id": target}, {"$set": {"is_deleted": True, "deleted_by": "moderation", "deleted_at": now}})
+    elif kind == "swap_message":
+        await db.swap_messages.delete_one({"id": target})
+    elif kind == "grove":
+        # Hidden for everyone, not deleted: people's own posts and the evidence stay.
+        await db.groves.update_one({"id": target}, {"$set": {"removed_by_moderation": True, "removed_at": datetime.now(timezone.utc).isoformat()}})
+
+
+@api_router.post("/admin/reports/{report_id}/resolve")
+async def admin_resolve_report(report_id: str, body: ResolveReportBody, current_user: dict = Depends(get_current_user)):
+    admin = await _require_admin(current_user)
+    report = await db.reports.find_one({"id": report_id})
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if report.get('status') != "open":
+        raise HTTPException(status_code=409, detail="That report has already been dealt with.")
+    now = datetime.now(timezone.utc).isoformat()
+    target_user_id = report.get('target_user_id')
+    if body.action == "remove_content":
+        if report['target_type'] == "user":
+            raise HTTPException(status_code=400, detail="A report about a person has no content to remove. Dismiss it or suspend the account.")
+        await _remove_reported_content(report)
+    elif body.action == "suspend_user":
+        target = await db.users.find_one({"id": target_user_id})
+        if not target:
+            raise HTTPException(status_code=404, detail="Person not found")
+        if target.get('is_admin') or target['id'] == admin['id']:
+            raise HTTPException(status_code=400, detail="Admin accounts can't be suspended from here.")
+        # Raising token_version ends every session they have; the flag stops a new sign-in.
+        await db.users.update_one({"id": target['id']}, {"$set": {"suspended": True, "suspended_at": now}, "$inc": {"token_version": 1}})
+    await db.reports.update_one({"id": report_id}, {"$set": {
+        "status": "resolved", "action": body.action, "note": (body.note or '').strip(), "resolved_by": admin['id'], "resolved_at": now}})
+    await db.admin_audit.insert_one({
+        "id": str(uuid.uuid4()), "action": "resolve_report", "actor_id": admin['id'], "target_id": target_user_id,
+        "before": {"status": "open"}, "after": {"action": body.action, "report_id": report_id, "target_type": report['target_type']}, "at": now,
+    })
+    security_log.event("admin.resolve_report", actor_id=admin['id'], report_id=report_id, action=body.action, target_user_id=target_user_id)
+    return {"resolved": True, "action": body.action}
 
 
 @api_router.get("/users/me/export")
@@ -1166,6 +1366,8 @@ class UserUpdate(BaseModel):
 @api_router.patch("/users/me")
 async def update_me(input: UserUpdate, current_user: dict = Depends(get_current_user)):
     updates = {k: v for k, v in input.model_dump().items() if v is not None}
+    for field in ("display_name", "bio"):
+        content_filter.check(updates.get(field), f"profile_{field}", current_user['user_id'])
     # Phase 14C — auto-resolve hardiness zone if location changed but zone wasn't
     # explicitly provided. Manual `hardiness_zone` value always wins.
     location_changed = ('location_postcode' in updates) or ('location_country' in updates)
@@ -2101,7 +2303,8 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
     interested_ids = [i['plant_id'] async for i in db.swap_interests.find({"user_id": current_user['user_id']}, {"plant_id": 1})]
     exclude_ids = set(passed_ids + interested_ids)
     # Only plants their owner listed for swap. Nothing is on the deck by default.
-    query = {"user_id": {"$ne": current_user['user_id']}, "is_archived": {"$ne": True}, "offered_for_swap": True}
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
+    query = {"user_id": {"$ne": current_user['user_id'], "$nin": list(hidden)}, "is_archived": {"$ne": True}, "offered_for_swap": True}
     if exclude_ids:
         query["id"] = {"$nin": list(exclude_ids)}
     cursor = db.plants.find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
@@ -2117,6 +2320,7 @@ async def get_swap_deck(current_user: dict = Depends(get_current_user), limit: i
             "latin_name": p.get('latin_name', ''),
             "nickname": p.get('nickname', ''),
             "photo_url": p.get('photo_url', ''),
+            "owner_id": p['user_id'],  # so a card can be reported or its owner blocked
             "owner_username": (owner or {}).get('username', ''),
             "owner_display_name": _shown(owner, 'display_name', current_user['user_id']),
             # Location shows only when the owner chose to share it for swaps (off by default).
@@ -4203,7 +4407,7 @@ async def _grove_readable_or_404(grove_id: str, viewer_id: str) -> dict:
     """A public grove can be read by anyone signed in; a private one only by its members. A private grove that
     isn't yours is reported as not found, so its existence isn't confirmed either."""
     grove = await db.groves.find_one({"id": grove_id})
-    if not grove:
+    if not grove or grove.get('removed_by_moderation'):
         raise HTTPException(status_code=404, detail="Grove not found")
     if grove.get('is_private') and not await db.grove_members.find_one({"grove_id": grove_id, "user_id": viewer_id}):
         raise HTTPException(status_code=404, detail="Grove not found")
@@ -4214,6 +4418,8 @@ async def _post_visible_or_404(post_id: str, viewer_id: str) -> dict:
     """A post is for its author and for people who share a grove with the author, which is the same rule the feed
     uses. Anyone else is told it doesn't exist."""
     post = await db.posts.find_one({"id": post_id})
+    if post and post['user_id'] != viewer_id and post['user_id'] in await moderation.hidden_user_ids(db, viewer_id):
+        post = None  # a blocked person's posts, in either direction, do not exist for you
     if post and post['user_id'] != viewer_id:
         mine = await db.grove_members.find({"user_id": viewer_id}).to_list(200)
         grove_ids = [m['grove_id'] for m in mine]
@@ -4238,7 +4444,8 @@ async def get_feed(current_user: dict = Depends(get_current_user), page: int = Q
     if grove_ids:
         members = await db.grove_members.find({"grove_id": {"$in": grove_ids}}).to_list(500)
         member_user_ids = {m['user_id'] for m in members}
-    # Include own posts and grove members' posts
+    # Include own posts and grove members' posts, leaving out anyone blocked in either direction
+    member_user_ids -= await moderation.hidden_user_ids(db, current_user['user_id'])
     member_user_ids.add(current_user['user_id'])
     posts = await db.posts.find(
         {"user_id": {"$in": list(member_user_ids)}}, {"_id": 0}
@@ -4293,6 +4500,7 @@ async def get_feed(current_user: dict = Depends(get_current_user), page: int = Q
 @api_router.post("/posts")
 async def create_post(input: PostCreate, current_user: dict = Depends(get_current_user)):
     await require_can_take_part(current_user['user_id'])
+    content_filter.check(input.caption, "post", current_user['user_id'])
     input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     now = datetime.now(timezone.utc)
     if input.plant_id and not await db.plants.find_one({"id": input.plant_id, "user_id": current_user['user_id']}, {"_id": 0, "id": 1}):
@@ -4480,8 +4688,11 @@ async def remove_wishlist_item(item_id: str, current_user: dict = Depends(get_cu
 async def get_comments(post_id: str, current_user: dict = Depends(get_current_user)):
     await _post_visible_or_404(post_id, current_user['user_id'])
     comments = await db.comments.find({"post_id": post_id}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
     enriched = []
     for c in comments:
+        if c['user_id'] in hidden:
+            continue
         user = await db.users.find_one({"id": c['user_id']})
         comment_data = serialize_doc(c)
         comment_data['username'] = user.get('username', '') if user else ''
@@ -4492,6 +4703,7 @@ async def get_comments(post_id: str, current_user: dict = Depends(get_current_us
 @api_router.post("/posts/{post_id}/comments")
 async def create_comment(post_id: str, input: CommentCreate, current_user: dict = Depends(get_current_user)):
     await require_can_take_part(current_user['user_id'])
+    content_filter.check(input.body, "comment", current_user['user_id'])
     post = await _post_visible_or_404(post_id, current_user['user_id'])
     input.photo_url = _own_photo(input.photo_url, current_user['user_id']) or None
     comment = {
@@ -4535,7 +4747,7 @@ async def get_groves(current_user: dict = Depends(get_current_user)):
     # Get user's groves
     memberships = await db.grove_members.find({"user_id": current_user['user_id']}).to_list(50)
     grove_ids = [m['grove_id'] for m in memberships]
-    groves = await db.groves.find({"id": {"$in": grove_ids}}, {"_id": 0}).to_list(50)
+    groves = await db.groves.find({"id": {"$in": grove_ids}, "removed_by_moderation": {"$ne": True}}, {"_id": 0}).to_list(50)
     result = []
     for g in groves:
         member_count = await db.grove_members.count_documents({"grove_id": g['id']})
@@ -4549,6 +4761,8 @@ async def get_groves(current_user: dict = Depends(get_current_user)):
 
 @api_router.post("/groves")
 async def create_grove(input: GroveCreate, current_user: dict = Depends(get_current_user)):
+    content_filter.check(input.name, "grove_name", current_user['user_id'])
+    content_filter.check(input.description, "grove_description", current_user['user_id'])
     now = datetime.now(timezone.utc)
     grove_id = str(uuid.uuid4())
     grove = {
@@ -4572,7 +4786,7 @@ async def discover_groves(current_user: dict = Depends(get_current_user)):
     # Get public groves user hasn't joined
     memberships = await db.grove_members.find({"user_id": current_user['user_id']}).to_list(50)
     joined_ids = {m['grove_id'] for m in memberships}
-    all_public = await db.groves.find({"is_private": False}, {"_id": 0}).limit(20).to_list(20)
+    all_public = await db.groves.find({"is_private": False, "removed_by_moderation": {"$ne": True}}, {"_id": 0}).limit(20).to_list(20)
     result = []
     for g in all_public:
         if g['id'] not in joined_ids:
@@ -4621,7 +4835,7 @@ async def create_grove_invite(grove_id: str, current_user: dict = Depends(get_cu
 @api_router.post("/groves/{grove_id}/join")
 async def join_grove(grove_id: str, body: Optional[GroveJoinBody] = None, current_user: dict = Depends(get_current_user)):
     grove = await db.groves.find_one({"id": grove_id})
-    if not grove:
+    if not grove or grove.get('removed_by_moderation'):
         raise HTTPException(status_code=404, detail="Grove not found")
     if grove.get('is_private'):
         # A private grove is joined by invite only. Anything else is answered as "not found", so a guess learns nothing.
@@ -4658,8 +4872,11 @@ async def leave_grove(grove_id: str, current_user: dict = Depends(get_current_us
 async def get_grove_members(grove_id: str, current_user: dict = Depends(get_current_user)):
     await _grove_readable_or_404(grove_id, current_user['user_id'])
     members = await db.grove_members.find({"grove_id": grove_id}).to_list(100)
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
     result = []
     for m in members:
+        if m['user_id'] in hidden:
+            continue
         user = await db.users.find_one({"id": m['user_id']})
         if user:
             result.append({
@@ -4680,7 +4897,8 @@ async def get_grove_members(grove_id: str, current_user: dict = Depends(get_curr
 async def get_grove_feed(grove_id: str, current_user: dict = Depends(get_current_user), page: int = 1, limit: int = 20):
     await _grove_readable_or_404(grove_id, current_user['user_id'])
     members = await db.grove_members.find({"grove_id": grove_id}).to_list(200)
-    member_ids = [m['user_id'] for m in members]
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
+    member_ids = [m['user_id'] for m in members if m['user_id'] not in hidden]
     skip = (page - 1) * limit
     posts = await db.posts.find(
         {"user_id": {"$in": member_ids}}, {"_id": 0}
@@ -4730,7 +4948,7 @@ CHAT_POLL_LIMIT_MAX = 200
 
 async def _require_grove_membership(grove_id: str, user_id: str) -> dict:
     grove = await db.groves.find_one({"id": grove_id})
-    if not grove:
+    if not grove or grove.get('removed_by_moderation'):
         raise HTTPException(status_code=404, detail="Grove not found")
     membership = await db.grove_members.find_one({"grove_id": grove_id, "user_id": user_id})
     if not membership:
@@ -4785,7 +5003,8 @@ async def list_grove_messages(
         cursor = db.grove_messages.find(query).sort("created_at", -1).limit(limit)
         rows = await cursor.to_list(limit)
         rows.reverse()
-    items = [await _hydrate_message(r, current_user["user_id"]) for r in rows]
+    hidden = await moderation.hidden_user_ids(db, current_user["user_id"])
+    items = [await _hydrate_message(r, current_user["user_id"]) for r in rows if r.get("user_id") not in hidden]
     # Server-side hint for the next poll cursor — clients should use the last
     # `created_at` in the returned list, but we return it explicitly so empty
     # poll responses can still echo back the same cursor without bookkeeping.
@@ -4809,6 +5028,7 @@ async def create_grove_message(
     photo_path = (body.photo_path or "").strip() or None
     if not text and not photo_path:
         raise HTTPException(status_code=400, detail="Message must include text or a photo.")
+    content_filter.check(text, "grove_message", current_user["user_id"])
     if len(text) > MAX_CHAT_BODY_LEN:
         raise HTTPException(
             status_code=400,
@@ -4857,6 +5077,7 @@ async def edit_grove_message(
     new_body = (body.body or "").strip()
     if not new_body and not msg.get("photo_path"):
         raise HTTPException(status_code=400, detail="Message must include text or a photo.")
+    content_filter.check(new_body, "grove_message", current_user["user_id"])
     if len(new_body) > MAX_CHAT_BODY_LEN:
         raise HTTPException(
             status_code=400,
@@ -5097,6 +5318,8 @@ async def create_notification(
     Also suppresses self-notifications (actor_id == user_id)."""
     if actor_id and actor_id == user_id:
         return None
+    if actor_id and actor_id in await moderation.hidden_user_ids(db, user_id):
+        return None  # nothing reaches someone from a person they blocked, or who blocked them
     # Streak notifications are retired: check-ins never send loss alerts or milestone pushes.
     if ntype in RETIRED_NOTIFICATION_TYPES:
         return None
@@ -6266,6 +6489,8 @@ async def express_swap_interest(input: SwapInterestInput, current_user: dict = D
     if plant['user_id'] == user_id:
         raise HTTPException(status_code=400, detail="Cannot express interest in your own plant")
     owner_id = plant['user_id']
+    if owner_id in await moderation.hidden_user_ids(db, user_id):
+        raise HTTPException(status_code=404, detail="Plant not found")
     # Prevent duplicate interest
     existing = await db.swap_interests.find_one({
         "user_id": user_id, "plant_id": input.plant_id
@@ -6354,9 +6579,12 @@ async def get_swap_matches(current_user: dict = Depends(get_current_user)):
         "status": {"$in": ["matched", "messaging", "confirmed"]},
     }).sort("created_at", -1).to_list(50)
 
+    hidden = await moderation.hidden_user_ids(db, user_id)
     result = []
     for m in matches:
         other_id = m['user_b'] if m['user_a'] == user_id else m['user_a']
+        if other_id in hidden:
+            continue
         other_user = await db.users.find_one({"id": other_id})
         # Get the plants involved
         my_plant_id = m.get('plant_a') if m['user_a'] == user_id else m.get('plant_b')
@@ -6388,6 +6616,8 @@ async def get_swap_detail(swap_id: str, current_user: dict = Depends(get_current
     if not swap:
         raise HTTPException(status_code=404, detail="Swap not found")
     other_id = swap['user_b'] if swap['user_a'] == user_id else swap['user_a']
+    if other_id in await moderation.hidden_user_ids(db, user_id):
+        raise HTTPException(status_code=404, detail="Swap not found")
     other_user = await db.users.find_one({"id": other_id})
     messages = await db.swap_messages.find({"swap_id": swap_id}).sort("created_at", 1).to_list(200)
     # Mark their messages as read
@@ -6418,8 +6648,11 @@ async def send_swap_message(swap_id: str, input: SwapMessageInput, current_user:
     })
     if not swap:
         raise HTTPException(status_code=404, detail="Swap not found or not active")
+    if (swap['user_b'] if swap['user_a'] == user_id else swap['user_a']) in await moderation.hidden_user_ids(db, user_id):
+        raise HTTPException(status_code=404, detail="Swap not found or not active")
     if not input.body.strip():
         raise HTTPException(status_code=400, detail="Message cannot be empty")
+    content_filter.check(input.body, "swap_message", user_id)
     # Upgrade status to messaging on first message
     if swap['status'] == 'matched':
         await db.swaps.update_one({"id": swap_id}, {"$set": {"status": "messaging", "updated_at": datetime.now(timezone.utc).isoformat()}})
@@ -6522,7 +6755,8 @@ async def get_sent_interests(current_user: dict = Depends(get_current_user)):
     interests = await db.swap_interests.find({
         "user_id": current_user['user_id'], "status": "pending"
     }).sort("created_at", -1).to_list(100)
-    return {"interests": [serialize_doc(i) for i in interests]}
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
+    return {"interests": [serialize_doc(i) for i in interests if i.get('owner_id') not in hidden]}
 
 
 @api_router.get("/swaps/interests/received")
@@ -6531,8 +6765,11 @@ async def get_received_interests(current_user: dict = Depends(get_current_user))
     interests = await db.swap_interests.find({
         "owner_id": current_user['user_id'], "status": "pending"
     }).sort("created_at", -1).to_list(100)
+    hidden = await moderation.hidden_user_ids(db, current_user['user_id'])
     result = []
     for i in interests:
+        if i['user_id'] in hidden:
+            continue
         user_doc = await db.users.find_one({"id": i['user_id']})
         plant_doc = await db.plants.find_one({"id": i['plant_id']}, {"_id": 0})
         result.append({

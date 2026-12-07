@@ -36,8 +36,10 @@ jest.mock('../lib/api', () => ({
   badgeAPI: { getAll: jest.fn(), getMine: jest.fn(), setFeatured: jest.fn() },
   careAPI: { getDueToday: jest.fn() },
   nookAPI: { settings: jest.fn() },
+  safetyAPI: { blocks: jest.fn(), unblock: jest.fn() },
 }));
-jest.mock('../lib/features', () => ({ ZIP_ZONE_ENABLED: false }));
+let mockCommunity = false;
+jest.mock('../lib/features', () => ({ ZIP_ZONE_ENABLED: false, get COMMUNITY_ENABLED() { return mockCommunity; } }));
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('../components/NotificationBell', () => () => null);
 jest.mock('../nook/PipPanel', () => ({ __esModule: true, default: () => <span data-testid="pip-sprite" /> }));
@@ -46,7 +48,7 @@ jest.mock('../nook/usePipForm', () => ({ usePipForm: () => 'seed' }));
 import ProfilePage from './ProfilePage';
 import PipPeek from '../components/help/PipPeek';
 import { HelpSheetContext } from '../components/help/helpSheetContext';
-import { userAPI, notificationAPI, statsAPI, badgeAPI, careAPI } from '../lib/api';
+import { userAPI, notificationAPI, statsAPI, badgeAPI, careAPI, safetyAPI } from '../lib/api';
 import { resetPipNudges } from '../lib/pipNudges';
 import { GROVE_BRAND } from '../constants/brand';
 
@@ -197,6 +199,27 @@ test('Delete account sits below Sign out, opens its own sheet and gives focus ba
   expect(mockLogout).not.toHaveBeenCalled();
   await pressEscape('delete-account-sheet');
   expect(document.activeElement).toBe(del);
+});
+
+test('Blocked people is offered only where community features are on, and opens its own sheet', async () => {
+  await mount();
+  expect(el('profile-blocked-button')).toBeNull();
+  await act(async () => root.unmount());
+  mockCommunity = true;
+  root = createRoot(container);
+  try {
+    safetyAPI.blocks.mockResolvedValue({ data: { blocked: [] } });
+    await mount();
+    const row = el('profile-blocked-button');
+    expect(row.textContent).toContain('Blocked people');
+    await act(async () => { row.focus(); row.click(); });
+    await act(async () => {});
+    expect(el('blocked-sheet-title').textContent).toBe('Blocked people');
+    await pressEscape('blocked-sheet');
+    expect(document.activeElement).toBe(row);
+  } finally {
+    mockCommunity = false;
+  }
 });
 
 test('admin rows show only for admins, below Sign out', async () => {

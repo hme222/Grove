@@ -85,6 +85,8 @@ async def delete_account(db, user_id: str, email: str, delete_files) -> None:
     await _remove_swaps(db, user_id)
     await _remove_bouquets(db, user_id)
     await db.grove_invites.delete_many({"created_by": user_id})
+    await db.blocks.delete_many({"$or": [{"user_id": user_id}, {"blocked_id": user_id}]})
+    await db.reports.delete_many({"$or": [{"reporter_id": user_id}, {"target_user_id": user_id}]})
     await db.notifications.delete_many({"actor_id": user_id})  # "Maya liked your post", sitting in someone else's list
     await db.plants.update_many({"propagated_from_user_id": user_id}, {"$set": {"propagated_from_user_id": None}})
     for name in OWN_ROWS:

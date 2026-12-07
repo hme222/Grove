@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, HelpCircle, Info, RefreshCw, Settings, BookOpen, RotateCcw, Sprout, Home, Leaf, Bell, ChevronRight } from 'lucide-react';
+import { ShieldOff, LogOut, HelpCircle, Info, RefreshCw, Settings, BookOpen, RotateCcw, Sprout, Home, Leaf, Bell, ChevronRight } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button, buttonVariants } from '../components/ui/button';
 import { useAuth } from '../contexts/AuthContext';
 import { notificationAPI } from '../lib/api';
 import { usePipPrefs } from '../lib/pipPrefs';
-import { ZIP_ZONE_ENABLED, FLORIST_ENABLED } from '../lib/features';
+import { ZIP_ZONE_ENABLED, FLORIST_ENABLED, COMMUNITY_ENABLED } from '../lib/features';
 import { PageHeader } from '../components/PageHeader';
 import SettingsSheet from '../components/profile/SettingsSheet';
 import TutorialsSheetBody from '../components/profile/TutorialsSheetBody';
@@ -15,6 +15,7 @@ import HomeSheetBody from '../components/profile/HomeSheetBody';
 import PipSheetBody from '../components/profile/PipSheetBody';
 import AboutSheetBody from '../components/profile/AboutSheetBody';
 import DeleteAccountSheetBody from '../components/profile/DeleteAccountSheetBody';
+import BlockedPeopleBody from '../components/profile/BlockedPeopleBody';
 import tileStates from '../components/profile/tileStates';
 
 // Six tiles. Lessons and Notifications go to their own pages; the rest open a settings sheet.
@@ -33,6 +34,7 @@ const SHEETS = [
   { id: 'home', title: 'Your home', Body: HomeSheetBody },
   { id: 'pip', title: 'Pip', Body: PipSheetBody },
   { id: 'about', title: 'About FloraGrove', Body: AboutSheetBody },
+  { id: 'blocked', title: 'Blocked people', Body: BlockedPeopleBody },
   { id: 'delete-account', title: 'Delete account', Body: DeleteAccountSheetBody },
 ];
 
@@ -109,6 +111,20 @@ export default function ProfilePage() {
             Help &amp; tutorial
             <ChevronRight className="ml-auto h-4 w-4 text-grove-sage" aria-hidden="true" />
           </button>
+          {COMMUNITY_ENABLED && (
+            <Button
+              type="button"
+              variant="outline"
+              ref={openers.current.blocked}
+              onClick={() => setOpenSheet('blocked')}
+              data-testid="profile-blocked-button"
+              className="flex w-full justify-start"
+            >
+              <ShieldOff className="h-4 w-4" aria-hidden="true" />
+              Blocked people
+              <ChevronRight className="ml-auto h-4 w-4 text-grove-sage" aria-hidden="true" />
+            </Button>
+          )}
           <button
             type="button"
             ref={openers.current.about}

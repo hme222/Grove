@@ -1,3 +1,4 @@
+import ReportButton from './safety/ReportButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { scrollBehavior } from '../lib/motion';
 import Loading, { Spinner } from './Loading';
@@ -276,6 +277,7 @@ export default function GroveChat({ groveId, currentUser, isAdmin = false, isSit
                 onEditCancel={handleEditCancel}
                 onEditSave={() => handleEditSave(m)}
                 onDelete={() => handleDelete(m)}
+                onBlocked={(userId) => setMessages((prev) => prev.filter((x) => x.user_id !== userId))}
               />
             ))}
             <div ref={endRef} />
@@ -397,7 +399,7 @@ function formatChatTime(iso) {
   }
 }
 
-function ChatMessage({ msg, isOwn, canDeleteAny, editing, editBody, setEditBody, onEditBegin, onEditCancel, onEditSave, onDelete }) {
+export function ChatMessage({ msg, isOwn, canDeleteAny, editing, editBody, setEditBody, onEditBegin, onEditCancel, onEditSave, onDelete, onBlocked }) {
   const initial = ((msg.author_display_name || msg.author_username || 'G')[0] || 'G').toUpperCase();
 
   if (msg.is_deleted) {
@@ -494,6 +496,9 @@ function ChatMessage({ msg, isOwn, canDeleteAny, editing, editBody, setEditBody,
             {formatChatTime(msg.created_at)}
             {msg.edited && ' · edited'}
           </span>
+          {!isOwn && (
+            <ReportButton type="grove_message" id={msg.id} who={msg.author_display_name || msg.author_username} authorId={msg.user_id} onBlocked={onBlocked} />
+          )}
           {!editing && (isOwn || canDeleteAny) && (
             <span className="flex items-center gap-1">
               {isOwn && (

@@ -146,5 +146,5 @@ class Collection:
 
 class FakeDb:
     def __init__(self):
-        for name in ("users", "plants", "care_logs", "user_missions", "user_badges", "badges", "species", "experiment_events", "ai_usage"):
+        for name in ("users", "plants", "care_logs", "user_missions", "user_badges", "badges", "species", "experiment_events", "ai_usage", "blocks", "reports"):
             setattr(self, name, Collection())

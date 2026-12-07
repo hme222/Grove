@@ -5,6 +5,7 @@ import Loading from '../components/Loading';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { buttonVariants } from '../components/ui/button';
 import BackButton from '../components/BackButton';
+import ReportButton from '../components/safety/ReportButton';
 import { useParams, useNavigate } from 'react-router-dom';
 import { swapsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -170,6 +171,9 @@ export default function SwapChatPage() {
               <p className="font-ui text-grove-cream text-sm font-medium truncate">
                 @{otherUser?.username || 'grower'}
               </p>
+              {otherUser && otherUser.id && (
+                <ReportButton type="user" id={otherUser.id} who={otherUser.display_name || otherUser.username} authorId={otherUser.id} onBlocked={() => navigate('/swaps/matches')} />
+              )}
               {otherUser && (
                 <VerifiedProBadge
                   verified_user={otherUser.verified_user}
@@ -230,6 +234,9 @@ export default function SwapChatPage() {
                 <span className="font-latin italic text-xs text-grove-lichen mt-0.5 mx-1">
                   {formatTime(msg.created_at)}
                 </span>
+                {!isOwn && (
+                  <ReportButton type="swap_message" id={msg.id} who={otherUser?.display_name || otherUser?.username} authorId={msg.sender_id} onBlocked={() => navigate('/swaps/matches')} />
+                )}
               </div>
             </div>
           );

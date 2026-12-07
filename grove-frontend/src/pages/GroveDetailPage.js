@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { Heart, MessageCircle, Send, LogOut } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import GroveChat from '../components/GroveChat';
+import ReportButton from '../components/safety/ReportButton';
 import VerifiedProBadge from '../components/VerifiedProBadge';
 
 export default function GroveDetailPage() {
@@ -52,6 +53,12 @@ export default function GroveDetailPage() {
   }, [groveId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Once someone is blocked, they and their posts leave this page at once (the server leaves them out from then on).
+  const dropBlocked = (userId) => {
+    setMembers((list) => list.filter((m) => m.user_id !== userId));
+    setPosts((list) => list.filter((p) => p.user_id !== userId));
+  };
 
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
@@ -132,6 +139,9 @@ export default function GroveDetailPage() {
               <h1 className="font-plant text-grove-cream text-xl [overflow-wrap:anywhere]">{grove?.name}</h1>
               <p className="font-ui text-xs text-grove-cream">{grove?.member_count} {grove?.member_count === 1 ? 'member' : 'members'}</p>
             </div>
+            {grove?.created_by && (
+              <ReportButton type="grove" id={grove.id} authorId={grove.created_by} onBlocked={dropBlocked} />
+            )}
             {grove?.is_member && (
               <button
                 onClick={() => setLeaveOpen(true)}
@@ -210,6 +220,7 @@ export default function GroveDetailPage() {
                       <VerifiedProBadge user={post} size={12} />
                     </span>
                     <span className="font-latin text-xs text-grove-sage">{formatTime(post.created_at)}</span>
+                    <span className="ml-auto"><ReportButton type="post" id={post.id} who={post.display_name || post.username} authorId={post.user_id} onBlocked={dropBlocked} /></span>
                   </div>
                   {post.caption && <p className="font-ui text-sm text-grove-cream mb-2">{post.caption}</p>}
                   <div className="flex items-center gap-3 pt-2 border-t-hairline border-grove-moss/25">
@@ -243,7 +254,7 @@ export default function GroveDetailPage() {
 
           <TabsContent value="members" className="pt-4 space-y-2">
             {members.map(m => (
-              <div key={m.user_id} className="flex items-center gap-3 rounded-small border-hairline border-grove-moss bg-grove-moss px-4 py-3">
+              <div key={m.user_id} data-testid="grove-member-row" className="flex items-center gap-3 rounded-small border-hairline border-grove-moss bg-grove-moss px-4 py-3">
                 <div className="w-9 h-9 rounded-pill bg-grove-moss flex items-center justify-center">
                   <span className="font-ui text-grove-sprout text-sm font-medium">{(m.display_name || m.username || 'G')[0].toUpperCase()}</span>
                 </div>
@@ -254,6 +265,7 @@ export default function GroveDetailPage() {
                   </p>
                   <p className="font-latin text-xs text-grove-cream">@{m.username}</p>
                 </div>
+                <ReportButton type="user" id={m.user_id} who={m.display_name || m.username} authorId={m.user_id} onBlocked={dropBlocked} />
                 {m.role === 'admin' && (
                   <span className="inline-flex items-center rounded-pill border-hairline border-grove-lime bg-grove-moss px-2.5 py-1 text-xs font-ui text-grove-sprout min-h-6">Admin</span>
                 )}

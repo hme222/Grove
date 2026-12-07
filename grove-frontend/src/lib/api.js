@@ -243,6 +243,15 @@ export const feedAPI = {
   removeReaction: (id, type) => api.delete(`/posts/${id}/reactions/${type}`),
 };
 
+// Reporting and blocking. A report names what it is about (post, comment, grove_message, swap_message or user), why, and
+// optionally says more. Blocking is quiet and two-way: the two people stop seeing each other's content.
+export const safetyAPI = {
+  report: (data) => api.post('/reports', data),
+  block: (userId) => api.post(`/users/${userId}/block`),
+  unblock: (userId) => api.delete(`/users/${userId}/block`),
+  blocks: () => api.get('/users/me/blocks'),
+};
+
 // Wishlist (from "cutting" reactions)
 export const wishlistAPI = {
   getAll: () => api.get('/wishlist'),

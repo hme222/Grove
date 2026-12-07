@@ -181,6 +181,39 @@ def send_account_deleted_email(to: str) -> str:
     return "sent"
 
 
+def _report_notice_message(r: dict) -> EmailMessage:
+    """What support is sent when someone files a report. It carries ids and the reported words, never anyone's email
+    address, and no link (there is no admin screen to link to)."""
+    msg = EmailMessage()
+    msg["Subject"] = f"FloraGrove report: {r.get('reason', 'other')} ({r.get('target_type', '?')})"
+    msg["From"] = os.environ.get("EMAIL_FROM", "FloraGrove <no-reply@localhost>")
+    msg["To"] = os.environ.get("MODERATION_EMAIL_TO", "").strip() or "support@floragrove.app"
+    msg.set_content(
+        "A new report is waiting.\n\n"
+        f"Report: {r.get('id', '')}\n"
+        f"About: {r.get('target_type', '')} {r.get('target_id', '')}\n"
+        f"Person it is about: {r.get('target_user_id', '')}\n"
+        f"Filed by: {r.get('reporter_id', '')}\n"
+        f"Reason: {r.get('reason', '')}\n\n"
+        f"What the reporter said:\n{r.get('details') or '(nothing added)'}\n\n"
+        f"What was reported:\n{r.get('snapshot') or '(no text, such as a person or a photo)'}\n\n"
+        "To act on it, an admin lists open reports at GET /api/admin/reports and resolves it at "
+        "POST /api/admin/reports/{id}/resolve with dismiss, remove_content or suspend_user.\n"
+    )
+    return msg
+
+
+def send_report_notice_email(r: dict) -> str:
+    """Returns "sent", or "skipped" when no sender is set up (nothing is logged, so the reported words stay out of the logs).
+    A configured sender that fails raises, and the caller decides what that means."""
+    host = os.environ.get("EMAIL_SMTP_HOST", "").strip()
+    if not host:
+        logger.info("Report notice not emailed: no sender configured")
+        return "skipped"
+    _smtp_send(host, _report_notice_message(r))
+    return "sent"
+
+
 def _smtp_send(host: str, msg: EmailMessage) -> None:
     """Send over a connection that checks the server's certificate. These messages carry login links, so a
     connection that isn't verified or encrypted is refused rather than used: port 465 is TLS from the start,

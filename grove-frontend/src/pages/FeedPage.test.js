@@ -1,15 +1,17 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import FeedPage from './FeedPage';
-import { feedAPI, plantAPI, userAPI } from '../lib/api';
+import { feedAPI, plantAPI, userAPI, safetyAPI } from '../lib/api';
 import { toast } from 'sonner';
 
 jest.mock('../lib/api', () => ({
   feedAPI: { getFeed: jest.fn(), createPost: jest.fn(), addReaction: jest.fn(), removeReaction: jest.fn(), getComments: jest.fn(), createComment: jest.fn() },
   plantAPI: { getAll: jest.fn() },
   userAPI: { getUnlocks: jest.fn() },
+  safetyAPI: { report: jest.fn(), block: jest.fn() },
   getFileUrl: (p) => p,
 }));
+jest.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn(), Link: ({ children, to, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
 jest.mock('@/constants/emptyStates', () => ({
@@ -96,4 +98,110 @@ test('a blocked photo host falls back to the leaf tile instead of a blank hole',
   await act(async () => { q('feed-post-media').querySelector('img').dispatchEvent(new Event('error')); });
   expect(q('feed-photo-fallback')).not.toBeNull();
   expect(q('feed-post-media').querySelector('img')).toBeNull();
+});
+
+
+describe('reporting and blocking', () => {
+  const OTHER = { ...POST, id: 'p-sam', user_id: 'u2', username: 'sam', display_name: 'Sam', caption: 'From Sam' };
+  const MINE = { ...POST, id: 'p-me', user_id: 'me', username: 'maya', caption: 'From me' };
+  const LEE = { ...POST, id: 'p-lee', user_id: 'u3', username: 'lee', display_name: 'Lee', caption: 'From Lee' };
+  const flush = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  const click = async (node) => { await act(async () => { node.click(); }); await flush(); };
+
+  test('other people’s posts have a Report button and your own do not', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [OTHER, MINE] } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    const posts = [...container.querySelectorAll('[data-testid="feed-post"]')];
+    expect(posts).toHaveLength(2);
+    expect(posts[0].querySelector('[data-testid="report-button"]').getAttribute('aria-label')).toBe('Report this post by Sam');
+    expect(posts[1].querySelector('[data-testid="report-button"]')).toBeNull();
+  });
+
+  test('reporting a post sends that post and its reason', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [OTHER] } });
+    safetyAPI.report.mockResolvedValue({ data: { reported: true, user_id: 'u2' } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(container.querySelector('[data-testid="report-button"]'));
+    await click(document.querySelector('#report-reason-spam'));
+    await click(document.querySelector('[data-testid="report-submit"]'));
+    expect(safetyAPI.report).toHaveBeenCalledWith({ target_type: 'post', target_id: 'p-sam', reason: 'spam' });
+  });
+
+  test('blocking someone takes all their posts off the page at once and leaves everyone else’s', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [OTHER, LEE] } });
+    safetyAPI.block.mockResolvedValue({ data: { blocked: true, user_id: 'u2' } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(container.querySelector('[data-testid="report-button"]'));
+    await click(document.querySelector('[data-testid="report-block-start"]'));
+    await click(document.querySelector('[data-testid="report-block-yes"]'));
+    expect(safetyAPI.block).toHaveBeenCalledWith('u2');
+    expect(container.textContent).not.toContain('From Sam');
+    expect(container.textContent).toContain('From Lee');
+  });
+
+  test('comments from other people can be reported too, and your own cannot', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [LEE] } });
+    feedAPI.getComments.mockResolvedValue({ data: [
+      { id: 'c1', user_id: 'u2', username: 'sam', display_name: 'Sam', body: 'hi' },
+      { id: 'c2', user_id: 'me', username: 'maya', body: 'mine' },
+    ] });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(q('feed-comments-button'));
+    const labels = [...container.querySelectorAll('[data-testid="report-button"]')].map((b) => b.getAttribute('aria-label'));
+    expect(labels).toContain('Report this comment by Sam');
+    expect(labels).not.toContain('Report this comment by maya');
+  });
+});
+
+
+describe('when the server refuses what was typed', () => {
+  const REFUSAL = 'That has words that aren’t allowed here. Please reword it and try again.';
+  const LEE = { ...POST, id: 'p-lee', user_id: 'u3', username: 'lee', display_name: 'Lee', caption: 'From Lee' };
+  const flush = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  const click = async (node) => { await act(async () => { node.click(); }); await flush(); };
+  const type = async (node, value) => {
+    await act(async () => {
+      const proto = node.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(node, value);
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  test('a post with words that are not allowed shows the server’s own message, not just "Failed to post"', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [] } });
+    feedAPI.createPost.mockRejectedValue({ response: { status: 400, data: { detail: REFUSAL } } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(q('feed-compose-button'));
+    await type(q('feed-caption-input'), 'something');
+    await click(q('feed-submit-post'));
+    expect(toast.error).toHaveBeenCalledWith(REFUSAL);
+  });
+
+  test('a comment is the same', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [LEE] } });
+    feedAPI.getComments.mockResolvedValue({ data: [] });
+    feedAPI.createComment.mockRejectedValue({ response: { status: 400, data: { detail: REFUSAL } } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(q('feed-comments-button'));
+    await type(q('feed-comment-input'), 'something');
+    await click(q('feed-comment-submit'));
+    expect(toast.error).toHaveBeenCalledWith(REFUSAL);
+  });
+
+  test('a server fault still gets the plain fallback, never a raw technical message', async () => {
+    feedAPI.getFeed.mockResolvedValue({ data: { posts: [] } });
+    feedAPI.createPost.mockRejectedValue({ response: { status: 500, data: { detail: 'Traceback: boom' } } });
+    await mount({ social_feed_unlocked: true, can_post: true });
+    await flush();
+    await click(q('feed-compose-button'));
+    await type(q('feed-caption-input'), 'something');
+    await click(q('feed-submit-post'));
+    expect(toast.error).toHaveBeenCalledWith('Failed to post');
+  });
 });

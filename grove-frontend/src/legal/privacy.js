@@ -16,6 +16,7 @@ export const PRIVACY_SECTIONS = [
         'What you share with others: posts, comments, group messages and swap messages, and the plants you choose to list.',
         'An optional phone number, only if you add one for the community pact.',
         'Messages you send us.',
+        'Reports you make and people you block, if you use those.',
       ] },
       'What comes with using the app:',
       { list: [
@@ -66,6 +67,7 @@ export const PRIVACY_SECTIONS = [
     body: [
       'We keep your account and plants until you delete your account. Sign-in and security records are kept for a limited time. [TO CONFIRM: how many days the security logs are kept]',
       'Deleted data is removed from our live systems straight away. Copies in backups age out on their own schedule. [TO CONFIRM: how long backups are kept; backups are not set up yet]',
+      'When a post, comment or message is reported, we keep a copy of what was reported, and email it with the reporter’s note to our support inbox, so we can review it even if it is later changed or deleted. When you delete your account we also delete the reports you made, the reports about you and your blocks.',
       'A few records stay after deletion: a record of admin actions on the service, and security records that hold only account ids.',
     ],
   },

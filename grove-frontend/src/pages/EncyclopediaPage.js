@@ -3,7 +3,7 @@ import { LoadingList } from '../components/Loading';
 import ToxicityBadge from '../components/ToxicityBadge';
 import { guildIcon } from '../lib/guildIcon';
 import { GUILDS_ENABLED } from '../lib/features';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import AppLink from '../components/AppLink';
 import { encyclopediaAPI, guildAPI, lessonAPI } from '../lib/api';
 import { LESSON_META, lessonPath } from '../lessons/lessonMeta';
@@ -85,7 +85,11 @@ export default function EncyclopediaPage() {
     try { window.sessionStorage.setItem(TAB_KEY, value); } catch { /* storage can be blocked */ }
   };
 
+  // The search waits 300 ms after the last keystroke. Its first run is on mount, when the page was already fetched above;
+  // running it then would fetch page 1 again and undo a page change made in the meantime.
+  const searchedBefore = useRef(false);
   useEffect(() => {
+    if (!searchedBefore.current) { searchedBefore.current = true; return undefined; }
     const timer = setTimeout(() => {
       if (searchQuery.length >= 2 || searchQuery.length === 0) {
         fetchSpecies(searchQuery, 1);

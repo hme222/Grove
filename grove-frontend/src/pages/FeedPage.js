@@ -1,6 +1,7 @@
 import LoadError from '../components/LoadError';
 import { LoadingList } from '../components/Loading';
 import React, { useState, useEffect, useCallback } from 'react';
+import ReportButton from '../components/safety/ReportButton';
 import { cn } from '../lib/utils';
 import { buttonVariants } from '../components/ui/button';
 import useDialogA11y from '../lib/useDialogA11y';
@@ -102,11 +103,13 @@ function Lightbox({ src, onClose }) {
   );
 }
 
-// Community is open to read for everyone. Posting, reacting and commenting need a first plant or care log;
-// the server enforces it and says why, so show its words when it refuses.
+// Community is open to read for everyone. Posting, reacting and commenting need a first plant or care log, and words
+// that are not allowed here are refused; the server says why in plain words, so show them when it refuses (403 or 400).
+// A server fault (500) never shows its own text.
 function takePartMessage(e, fallback) {
   const detail = e?.response?.data?.detail;
-  return e?.response?.status === 403 && typeof detail === 'string' ? detail : fallback;
+  const refused = e?.response?.status === 403 || e?.response?.status === 400;
+  return refused && typeof detail === 'string' ? detail : fallback;
 }
 
 export default function FeedPage() {
@@ -122,6 +125,11 @@ export default function FeedPage() {
   const [commentTexts, setCommentTexts] = useState({});
   const [expandedComments, setExpandedComments] = useState(new Set());
   const [commentsData, setCommentsData] = useState({});
+  // Once someone is blocked, their posts and comments leave this page at once (the server leaves them out from then on).
+  const dropBlocked = (userId) => {
+    setPosts((list) => list.filter((p) => p.user_id !== userId));
+    setCommentsData((all) => Object.fromEntries(Object.entries(all).map(([id, list]) => [id, list.filter((c) => c.user_id !== userId)])));
+  };
   const [lightboxSrc, setLightboxSrc] = useState(null);
 
   const fetchFeed = useCallback(async () => {
@@ -340,6 +348,7 @@ export default function FeedPage() {
                     </p>
                     <p className="font-latin text-xs text-grove-cream">{formatTime(post.created_at)} ago</p>
                   </div>
+                  <ReportButton type="post" id={post.id} who={post.display_name || post.username} authorId={post.user_id} onBlocked={dropBlocked} />
                   {post.plant_name && (
                     <div className="flex items-center gap-1 min-h-6 rounded-pill border-hairline border-grove-moss bg-grove-canopy px-2.5 py-1">
                       <Leaf className="h-3 w-3 text-grove-sprout" />
@@ -416,6 +425,7 @@ export default function FeedPage() {
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="text-xs"><span className="font-medium text-grove-cream">{c.username}</span> <span className="text-grove-cream">{c.body}</span></p>
+                              <ReportButton type="comment" id={c.id} who={c.display_name || c.username} authorId={c.user_id} onBlocked={dropBlocked} />
                               {c.photo_url && (
                                 <button
                                   type="button"

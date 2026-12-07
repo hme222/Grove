@@ -1,6 +1,7 @@
 import { LoadErrorPage } from '../components/LoadError';
 import Loading from '../components/Loading';
 import React, { useState, useEffect } from 'react';
+import ReportButton from '../components/safety/ReportButton';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { PageHeader, HeaderAction } from '../components/PageHeader';
 import { getFileUrl, swapsAPI } from '../lib/api';
@@ -146,6 +147,8 @@ export default function SwapPage() {
                 {current.owner_location && (
                   <span className="font-latin text-xs text-grove-sage">· {current.owner_location}</span>
                 )}
+                <ReportButton type="user" id={current.owner_id} who={current.owner_username} authorId={current.owner_id}
+                  onBlocked={(userId) => setDeck((d) => ({ ...d, cards: (d.cards || []).filter((c) => c.owner_id !== userId) }))} />
               </div>
             </div>
           </div>

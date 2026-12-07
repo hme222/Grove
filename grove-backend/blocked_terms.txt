@@ -1,0 +1,32 @@
+# Words that can never be right to send to another person on FloraGrove. One word or short phrase per line, lower case.
+# Matched as WHOLE words only, after simple disguises (capitals, accents, 0->o, 3->e, @->a, spaced-out letters) are
+# undone, and a trailing "s" is allowed. So "hoe", "grass" or "Maine Coon" are never caught by anything here.
+#
+# This is a first line, not a guarantee: reports and blocking handle everything it cannot. Keep it SHORT and unambiguous.
+# Before adding a word, check it against plant and garden talk (the tests in tests/test_content_filter.py do that for the
+# words already listed) and prefer leaving a borderline word out: a missed word can be reported, a wrongly blocked
+# gardener just gives up.
+#
+# Slurs
+nigger
+nigga
+faggot
+tranny
+kike
+spic
+chink
+gook
+wetback
+towelhead
+raghead
+# Threats and telling someone to hurt themselves
+kill yourself
+kill your self
+go kill yourself
+kys
+hope you die
+ill kill you
+i will kill you
+i am going to kill you
+im going to kill you
+ill rape you

@@ -92,6 +92,13 @@ describe('Privacy Policy facts', () => {
     expect(text()).toMatch(/backups?/i);
   });
 
+  test('says reports and blocks are kept, that a reported item is copied, and what deletion does to them', () => {
+    expect(text()).toMatch(/reports you make/i);
+    expect(text()).toMatch(/people you block/i);
+    expect(text()).toMatch(/copy of what was reported/i);
+    expect(text()).toMatch(/delete.*reports/i);
+  });
+
   test('says photos you submit for plant checks go to Anthropic', () => {
     expect(text()).toMatch(/photo/i);
     expect(text()).toMatch(/Anthropic/);
@@ -104,6 +111,12 @@ describe('Terms facts', () => {
   test('says plant-care and safety information is general guidance, not expert advice', () => {
     expect(text()).toMatch(/general guidance/i);
     expect(text()).toMatch(/veterinarian|poison control/i);
+  });
+
+  test('explains reporting and blocking, and that content can be removed and accounts closed', () => {
+    expect(text()).toMatch(/Report button/);
+    expect(text()).toMatch(/block/i);
+    expect(text()).toMatch(/remove content or close accounts/i);
   });
 
   test('covers what you post, swaps between people, and ending an account', () => {

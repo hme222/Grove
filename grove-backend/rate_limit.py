@@ -21,6 +21,7 @@ RESET_IP = (10, 3600)
 REFRESH_IP = (60, 60)
 WAITLIST_IP = (10, 3600)
 UPLOAD_USER = (60, 600)  # photo uploads per signed-in account: a real person adds a few at a time, a script adds hundreds
+REPORT_USER = (10, 3600)  # reports per signed-in account: enough for a bad day, too few to flood the queue
 EXPORT_USER = (3, 3600)  # plant-notes exports per signed-in account: it reads everything they own
 DELETE_USER = (5, 600)  # wrong passwords typed into the delete-account form, per signed-in account
 EMAIL_CHANGE_USER = (5, 600)  # password guesses made through the change-email form, per signed-in account

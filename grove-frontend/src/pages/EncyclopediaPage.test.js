@@ -112,6 +112,20 @@ test('the Plant guide segment asks for three species at a time and pages with a 
   expect(encyclopediaAPI.getSpecies).toHaveBeenLastCalledWith({ q: '', page: 2, limit: 3 });
 });
 
+test('paging forward right after opening the guide is not undone by the search box catching up', async () => {
+  guildAPI.list.mockResolvedValue({ data: { guilds: [] } });
+  encyclopediaAPI.getSpecies.mockResolvedValue({
+    data: { species: [1, 2, 3].map((n) => ({ id: `s${n}`, common_name: `Plant ${n}`, latin_name: 'Latin', family: 'Fam' })), total: 40 },
+  });
+  await act(async () => { root.render(<EncyclopediaPage />); });
+  await openGuide();
+  await flush();
+  await act(async () => { q('guide-pager-next').click(); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 450)); }); // longer than the search box's 300 ms wait
+  expect(encyclopediaAPI.getSpecies).toHaveBeenLastCalledWith({ q: '', page: 2, limit: 3 });
+  expect(encyclopediaAPI.getSpecies.mock.calls.filter(([a]) => a.page === 1)).toHaveLength(1); // page 1 was fetched once, not twice
+});
+
 test('the chosen segment is remembered for the visit', async () => {
   guildAPI.list.mockResolvedValue({ data: { guilds: [] } });
   await act(async () => { root.render(<EncyclopediaPage />); });
