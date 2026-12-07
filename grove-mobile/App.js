@@ -1,8 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
 import { colors } from './theme.generated';
+import { backAction, originOf, staysInApp } from './webviewRules';
 
 // FloraGrove for iPhone: a native shell around the web app. The address comes from EXPO_PUBLIC_APP_URL (see
 // .env.example), so no address is written in the code.
@@ -14,23 +16,35 @@ import { colors } from './theme.generated';
 const APP_URL = process.env.EXPO_PUBLIC_APP_URL || '';
 const BACKGROUND = colors.forest; // the app's theme color, so there is no white flash while it loads
 
-function originOf(url) {
-  try { return new URL(url).origin; } catch { return ''; }
-}
 const APP_ORIGIN = originOf(APP_URL);
 
-export default function App() {
+function Shell() {
   const web = useRef(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [canGoBack, setCanGoBack] = useState(false);
 
-  // Anything that is not the app itself opens outside it: another site in Safari, a mail link in Mail.
+  // Anything that is not the app itself opens outside it: another site in the browser, a mail link in Mail.
   const allow = useCallback((request) => {
-    const url = request.url;
-    if (url === 'about:blank' || originOf(url) === APP_ORIGIN) return true;
-    Linking.openURL(url).catch(() => {});
+    if (staysInApp(request.url, APP_ORIGIN)) return true;
+    Linking.openURL(request.url).catch(() => {});
     return false;
   }, []);
+
+  // Android's Back button steps back through the app's own pages, and leaves the app only from the first one.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (backAction({ canGoBack }) === 'goBack') {
+        web.current?.goBack();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [canGoBack]);
+
+  const fail = () => { setLoading(false); setCanGoBack(false); setFailed(true); };
 
   const retry = () => {
     setFailed(false);
@@ -70,8 +84,12 @@ export default function App() {
           originWhitelist={['https://*']}
           onShouldStartLoadWithRequest={allow}
           onLoadEnd={() => setLoading(false)}
-          onError={() => { setLoading(false); setFailed(true); }}
-          onHttpError={(e) => { if (e.nativeEvent.statusCode >= 500) { setLoading(false); setFailed(true); } }}
+          onError={fail}
+          onHttpError={(e) => { if (e.nativeEvent.statusCode >= 500) fail(); }}
+          onNavigationStateChange={(nav) => setCanGoBack(!!nav.canGoBack)}
+          // Android: a link that asks for a new window opens in this one (and is still checked above), and a crashed page reloads.
+          setSupportMultipleWindows={false}
+          onRenderProcessGone={() => web.current?.reload()}
           allowsBackForwardNavigationGestures
           pullToRefreshEnabled
           sharedCookiesEnabled
@@ -96,3 +114,11 @@ const styles = StyleSheet.create({
   buttonText: { color: colors.root, fontSize: 17, fontWeight: '700' },
   loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: BACKGROUND },
 });
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Shell />
+    </SafeAreaProvider>
+  );
+}
