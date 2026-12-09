@@ -115,8 +115,8 @@
 .os-actions { position: sticky; bottom: 0; margin-bottom: calc(var(--os-pb) * -1); padding-bottom: var(--os-pb); }
 
 /* First-run flow on a short screen (a small phone, a phone with big browser bars, or the desktop phone preview, which is
-   756px tall): nothing here should need scrolling. The photo becomes a shorter band (2:1) first and goes only on the very
-   shortest screens; the spacing closes up. Touch targets stay at --touch-min. */
+   756px tall): nothing here should need scrolling. The photo becomes a shorter band (2:1) first. Under
+   780px it goes from the steps with a lot to fit; the intro slides keep it until 520px. The spacing closes up. Touch targets stay at --touch-min. */
 @media (max-height: 900px) {
   [data-testid="onboarding-flow"] [data-photo] { aspect-ratio: 2 / 1 !important; margin-top: 0.5rem; }
   [data-testid="onboarding-flow"] .os-pad { padding-top: 0.5rem; --os-pb: 0.5rem; }
@@ -127,12 +127,16 @@
   [data-testid="onboarding-flow"] [data-testid="question-why"] { margin-top: 0.5rem; }
 }
 @media (max-height: 780px) {
-  [data-testid="onboarding-flow"] [data-photo] { display: none; }
+  /* The intro slides are mostly photo, with room to spare, so they keep theirs. */
+  [data-testid="onboarding-flow"] [data-photo]:not([data-testid^="onboarding-intro-"] *) { display: none; }
   [data-testid="onboarding-flow"] [data-testid="onboarding-heading"] { font-size: 1.5rem; }
   [data-testid="onboarding-flow"] .os-pad { --os-pb: 0px; }
   [data-testid="onboarding-flow"] [role="radiogroup"] > * + * { margin-top: 0.25rem; }
   [data-testid="onboarding-flow"] [data-testid="onboarding-progress"] { margin-top: 0.25rem; }
   [data-testid="onboarding-flow"] [data-testid="question-why"] { margin-top: 0.25rem; }
+}
+@media (max-height: 520px) {
+  [data-testid="onboarding-flow"] [data-photo] { display: none; }
 }
 
 /* First-run flow touches. Each plays once and then stays; with reduced motion they are simply there. */

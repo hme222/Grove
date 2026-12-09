@@ -925,3 +925,16 @@ describe('Pip is introduced while the plan is being built', () => {
     expect(q('onboarding-plan')).not.toBeNull();
   });
 });
+
+// The intro slides are a line, a photo and a line: without the photo they are mostly empty. The desktop phone preview is
+// 756px tall and many phones are shorter, so the short-screen rule must not hide the slides' photos there.
+test('a short screen keeps the intro slides\' photos, and only a very short one drops them', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../index.css'), 'utf8');
+  const hiders = [...css.matchAll(/@media \(max-height: (\d+)px\) \{\n((?: {2}.*\n)+?)\}/g)]
+    .map(([, height, body]) => ({ height: Number(height), body }))
+    .filter(({ body }) => /\[data-photo\][^{]*\{ display: none/.test(body));
+  expect(hiders.length).toBeGreaterThan(0);
+  hiders.forEach(({ height, body }) => {
+    if (height > 520) expect(body).toContain('[data-photo]:not([data-testid^="onboarding-intro-"] *) { display: none; }');
+  });
+});
