@@ -16,7 +16,7 @@ pass `npm test`". **Nothing has been run on an Android device yet.**
 2. Give the build the web address (builds in the cloud do not read your `.env`):
    `eas env:create --environment preview --name EXPO_PUBLIC_APP_URL --value https://YOUR-WEB-ADDRESS --visibility plain`
    (and the same with `--environment production` before a store build).
-3. Choose the Android package id (below), then `eas build -p android --profile preview`. The result is an `.apk` link to
+3. Run `eas build -p android --profile preview`. The result is an `.apk` link to
    install on a phone or send to testers.
 
 ## 3. Google Play (later)
@@ -27,8 +27,8 @@ pass `npm test`". **Nothing has been run on an Android device yet.**
 
 ## Before the first real build: decisions and gaps
 
-- **Android package id: not set, on purpose.** `app.json` has no `android.package`. It is permanent once published, so it
-  is your call (for example `app.floragrove.mobile`). Add it under `expo.android.package`. iOS needs a bundle id too.
+- **Android package id: `app.floragrove`** (`expo.android.package` in `app.json`). It is permanent once the app is
+  published on Play. The iPhone bundle id is not set yet.
 - **Sign-in:** Google refuses sign-in inside an embedded WebView (Android too), so the first build should offer email
   sign-in only, or use native Google sign-in. Apple requires Sign in with Apple on iPhone if Google is offered.
 - **Camera:** `CAMERA` is declared so photo capture from the web page's file picker can work. Not tested on a device.

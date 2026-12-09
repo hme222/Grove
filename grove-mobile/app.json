@@ -16,6 +16,7 @@
       "buildNumber": "1"
     },
     "android": {
+      "package": "app.floragrove",
       "adaptiveIcon": {
         "backgroundColor": "#202D14",
         "foregroundImage": "./assets/android-icon-foreground.png",
