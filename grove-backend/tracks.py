@@ -3,9 +3,10 @@
 Pure functions only: no database access, so they can be unit tested.
 Track names are internal labels. Users never see them.
 """
+from collections import Counter
 from typing import Iterable, List, Optional, Set
 
-TRACKS = ("reset", "rebirth", "rescue", "steady_sprout", "seedling")
+TRACKS = ("reset", "rebirth", "rescue", "steady_sprout", "seedling", "advanced")
 
 # The lessons a person can start.
 LIBRARY_LESSON_IDS = (
@@ -26,6 +27,7 @@ TRACK_LESSON = {
     "rescue": "plant-er",
     "steady_sprout": "habit-stacking",
     "seedling": "light-basics",
+    "advanced": "window-map",
 }
 
 QUIZ_OPTION_TRACK = {
@@ -103,9 +105,8 @@ def completed_lessons(tutorials_seen: Optional[Iterable[str]]) -> List[str]:
 # ---------------------------------------------------------------------------
 # First-run plan quiz: four short questions, every one skippable.
 #
-# Each option points at one of the existing tracks, or at None when it says
-# nothing about where to start (someone who already knows the basics). The
-# plan only ever uses lessons that already exist: no new tracks.
+# Each option points at one of the tracks, or at None when it says nothing
+# about where to start. The plan only ever uses lessons that already exist.
 # ---------------------------------------------------------------------------
 PLAN_QUESTIONS = {
     "q1": {
@@ -113,14 +114,14 @@ PLAN_QUESTIONS = {
         "loved_and_lost": "reset",
         "gift": "rescue",
         "few_fine": None,
-        "collection": None,
-        "my_job": None,
+        "collection": "advanced",
+        "my_job": "advanced",
     },
     "q2": {
         "wonder_wrong": "reset",
         "feel_guilty": "reset",
         "water_or_sun": "rebirth",
-        "check_roots": None,
+        "check_roots": "advanced",
         "nutrients": "rescue",
         "no_plant": "seedling",
     },
@@ -129,18 +130,35 @@ PLAN_QUESTIONS = {
         "confidence": "reset",
         "save_gift": "rescue",
         "routine": "steady_sprout",
-        "advanced": None,
-        "skip_basics": None,
+        "advanced": "advanced",
+        "skip_basics": "advanced",
     },
     "q4": {
         "blank_slate": "seedling",
         "overwhelmed": "rebirth",
         "winging_it": "steady_sprout",
-        "know_basics": None,
-        "mechanics": None,
-        "botanical": None,
+        "know_basics": "advanced",
+        "mechanics": "advanced",
+        "botanical": "advanced",
     },
 }
+
+
+# When tracks tie, the first of these questions whose answer points at a tied track decides. The win the person
+# asked for comes first. Every vote comes from one of these questions, so a tie is always settled.
+PLAN_TIE_ORDER = ("q3", "q1", "q4", "q2")
+
+
+def _usable_votes(clean: dict) -> dict:
+    """Question -> track, for the answers that count. Someone with no plants has none to rescue or start over with,
+    unless they also say they were given one."""
+    votes = {q: PLAN_QUESTIONS[q][a] for q, a in clean.items() if PLAN_QUESTIONS[q][a]}
+    if clean.get("q1") == "none_yet" or clean.get("q2") == "no_plant":
+        ruled_out = {"reset"}
+        if clean.get("q1") != "gift" and clean.get("q3") != "save_gift":
+            ruled_out.add("rescue")
+        votes = {q: t for q, t in votes.items() if t not in ruled_out}
+    return votes
 
 
 def resolve_plan(plan_answers: Optional[dict]) -> dict:
@@ -149,33 +167,24 @@ def resolve_plan(plan_answers: Optional[dict]) -> dict:
     `plan_answers` maps a question id ("q1".."q4") to an option id. Unknown
     questions and unknown options are ignored, and a question left out is a
     skipped question. Each answered option votes for its track; the track with
-    the most votes wins and a tie goes to the first track in TRACK_PRIORITY. When
-    nothing votes (everything skipped, or only "I know the basics" answers) the
-    default track is used and `matched` is empty, so the plan can say so.
+    the most votes wins and a tie is settled by PLAN_TIE_ORDER. When nothing
+    votes (everything skipped, or only "a few, doing fine") the default track is used and `matched` is empty, so the plan can say so.
 
     Returns {"primary_track", "matched", "answers"}. `matched` lists the
     {"question", "answer"} pairs that voted for the winning track, in question
     order, so the plan text can quote exactly what the person said.
     """
     clean: dict = {}
-    votes: dict = {}
     if isinstance(plan_answers, dict):
-        for question in PLAN_QUESTIONS:
+        for question, options in PLAN_QUESTIONS.items():
             answer = plan_answers.get(question)
-            options = PLAN_QUESTIONS[question]
-            if not isinstance(answer, str) or answer not in options:
-                continue
-            clean[question] = answer
-            track = options[answer]
-            if track:
-                votes[track] = votes.get(track, 0) + 1
+            if isinstance(answer, str) and answer in options:
+                clean[question] = answer
+    votes = _usable_votes(clean)
     if not votes:
         return {"primary_track": DEFAULT_TRACK, "matched": [], "answers": clean}
-    best = max(votes.values())
-    winner = next(t for t in TRACK_PRIORITY if votes.get(t) == best)
-    matched = [
-        {"question": q, "answer": a}
-        for q, a in clean.items()
-        if PLAN_QUESTIONS[q][a] == winner
-    ]
+    counts = Counter(votes.values())
+    tied = {t for t, n in counts.items() if n == max(counts.values())}
+    winner = next(votes[q] for q in PLAN_TIE_ORDER if votes.get(q) in tied)
+    matched = [{"question": q, "answer": clean[q]} for q, t in votes.items() if t == winner]
     return {"primary_track": winner, "matched": matched, "answers": clean}

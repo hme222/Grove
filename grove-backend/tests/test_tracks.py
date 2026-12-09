@@ -1,3 +1,4 @@
+import itertools
 import pytest
 
 import tracks
@@ -117,17 +118,60 @@ def test_plan_majority_wins_and_matched_lists_only_the_winners():
     assert out["answers"]["q4"] == "know_basics"
 
 
-def test_plan_tie_goes_to_track_priority():
-    # one vote each for seedling and rescue: rescue is earlier in TRACK_PRIORITY
-    out = tracks.resolve_plan({"q1": "none_yet", "q3": "save_gift"})
+def test_plan_tie_goes_to_the_win_the_person_asked_for():
+    # rescue and steady_sprout have one vote each; "a simple care routine" is the win, so it decides
+    out = tracks.resolve_plan({"q1": "gift", "q3": "routine"})
+    assert out["primary_track"] == "steady_sprout"
+    assert out["matched"] == [{"question": "q3", "answer": "routine"}]
+
+
+def test_plan_tie_without_a_deciding_win_goes_to_question_1_then_4_then_2():
+    assert tracks.resolve_plan({"q1": "loved_and_lost", "q2": "nutrients"})["primary_track"] == "reset"
+    assert tracks.resolve_plan({"q2": "nutrients", "q4": "winging_it"})["primary_track"] == "steady_sprout"
+    # the win is on neither of the tied tracks, so question 1 decides
+    out = tracks.resolve_plan({"q1": "gift", "q2": "nutrients", "q3": "inspiration", "q4": "winging_it"})
     assert out["primary_track"] == "rescue"
 
 
-def test_plan_confident_answers_alone_fall_back_to_default():
-    out = tracks.resolve_plan({"q1": "my_job", "q2": "check_roots", "q3": "advanced", "q4": "botanical"})
-    assert out["primary_track"] == tracks.DEFAULT_TRACK
-    assert out["matched"] == []
-    assert len(out["answers"]) == 4
+def test_plan_experienced_answers_lead_to_the_advanced_lessons():
+    answers = {"q1": "my_job", "q2": "check_roots", "q3": "advanced", "q4": "botanical"}
+    out = tracks.resolve_plan(answers)
+    assert out["primary_track"] == "advanced"
+    assert out["matched"] == [{"question": q, "answer": a} for q, a in answers.items()]
+    assert tracks.build_lesson_queue("advanced", []) == ["window-map", "soil-finger-test"]
+    for q, a in [("q1", "collection"), ("q3", "skip_basics"), ("q4", "know_basics"), ("q4", "mechanics")]:
+        assert tracks.resolve_plan({q: a})["primary_track"] == "advanced"
+
+
+def test_plan_a_few_doing_fine_points_nowhere_and_falls_back():
+    out = tracks.resolve_plan({"q1": "few_fine"})
+    assert out["primary_track"] == tracks.DEFAULT_TRACK and out["matched"] == []
+
+
+def _all_answer_sets():
+    qs = list(tracks.PLAN_QUESTIONS)
+    for combo in itertools.product(*[[None, *tracks.PLAN_QUESTIONS[q]] for q in qs]):
+        yield {q: a for q, a in zip(qs, combo) if a}
+
+
+def test_plan_no_plants_never_gets_a_start_over_lesson_nor_a_rescue_unless_they_said_so():
+    for a in _all_answer_sets():
+        if a.get("q1") != "none_yet" and a.get("q2") != "no_plant":
+            continue
+        track = tracks.resolve_plan(a)["primary_track"]
+        assert track != "reset", a
+        if a.get("q1") != "gift" and a.get("q3") != "save_gift":
+            assert track != "rescue", a
+
+
+def test_plan_every_answer_set_gets_a_real_lesson_the_person_voted_for():
+    for a in _all_answer_sets():
+        out = tracks.resolve_plan(a)
+        assert tracks.build_lesson_queue(out["primary_track"], [])[0] in tracks.LIBRARY_LESSON_IDS
+        for m in out["matched"]:
+            assert tracks.PLAN_QUESTIONS[m["question"]][m["answer"]] == out["primary_track"]
+        if not out["matched"]:
+            assert out["primary_track"] == tracks.DEFAULT_TRACK
 
 
 def test_plan_resolves_to_a_real_first_lesson():
