@@ -8,7 +8,8 @@ import { authAPI } from '@/lib/api';
 import { refusalFrom } from '@/lib/errors';
 import { saveErrorMessage, passwordRuleFrom } from '@/lib/errors';
 import { getProviderToken, CANCELLED } from '@/lib/sso';
-import { looksLikeEmail, suggestEmail, nameFromEmail } from '@/lib/emailSuggest';
+import { looksLikeEmail, suggestEmail } from '@/lib/emailSuggest';
+import { MAX_NAME } from '@/lib/personName';
 import PasswordField from '../PasswordField';
 import StepScreen from './StepScreen';
 
@@ -27,6 +28,7 @@ function FieldError({ id, children }) {
 // With both off this is just email and password.
 export default function AccountStep({ config, onBack, onDone }) {
   const { register, acceptSession } = useAuth();
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -53,8 +55,8 @@ export default function AccountStep({ config, onBack, onDone }) {
     }
     setBusy(true);
     try {
-      const data = await register(undefined, email.trim(), password, nameFromEmail(email) || undefined);
-      onDone({ user: data.user, name: nameFromEmail(email) });
+      const data = await register(undefined, email.trim(), password, name.trim() || undefined);
+      onDone({ user: data.user, name: name.trim() });
     } catch (err) {
       const passwordRule = passwordRuleFrom(err); // e.g. "That password is too common. Try a few unrelated words, or a longer one."
       if (passwordRule) {
@@ -75,8 +77,8 @@ export default function AccountStep({ config, onBack, onDone }) {
     setSsoBusy(provider);
     setErrors({});
     try {
-      const { idToken, name } = await getProviderToken(provider, sso[provider]);
-      const res = await authAPI.sso(provider, { id_token: idToken, name });
+      const { idToken, name: givenName } = await getProviderToken(provider, sso[provider]);
+      const res = await authAPI.sso(provider, { id_token: idToken, name: givenName });
       await acceptSession(res.data);
       onDone({ user: res.data.user, name: res.data.user.display_name, sso: true });
     } catch (err) {
@@ -123,6 +125,20 @@ export default function AccountStep({ config, onBack, onDone }) {
 
       <form onSubmit={submit} noValidate className={cn('flex flex-1 flex-col', providers.length ? 'mt-2' : 'mt-6')}>
         <div className="space-y-4">
+          <div>
+            <label htmlFor="signup-name" className="mb-1.5 block font-ui text-sm text-grove-cream">What should we call you? (optional)</label>
+            <input
+              id="signup-name"
+              type="text"
+              autoComplete="given-name"
+              maxLength={MAX_NAME}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              data-testid="signup-name"
+              className={inputClass}
+            />
+          </div>
+
           <div>
             <label htmlFor="signup-email" className="mb-1.5 block font-ui text-sm text-grove-cream">Email</label>
             <input

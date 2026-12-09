@@ -117,6 +117,19 @@ def test_a_name_or_bio_other_people_will_read_is_refused(world):
     assert client.patch("/api/users/me", json={"bio": "I grow ferns"}).status_code == 200
 
 
+def test_a_name_at_sign_up_is_refused_and_no_account_is_made(world):
+    db, client = world
+    before = len(db.users.docs)
+    refused(client.post("/api/auth/register", json={"email": "new@x.com", "password": "moss-fern-71", "display_name": "blorpword"}))
+    assert len(db.users.docs) == before
+
+
+def test_saving_a_name_trims_it(world):
+    db, client = world
+    assert client.patch("/api/users/me", json={"display_name": "  Hil  "}).status_code == 200
+    assert next(u for u in db.users.docs if u["id"] == "u1")["display_name"] == "Hil"
+
+
 def test_a_grove_name_or_description_is_refused(world):
     db, client = world
     before = len(db.groves.docs)

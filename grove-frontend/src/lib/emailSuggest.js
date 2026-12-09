@@ -12,10 +12,3 @@ export function suggestEmail(value) {
 export function looksLikeEmail(value) {
   return SHAPE.test((value || '').trim());
 }
-
-// "maya.r88@gmail.com" -> "Maya". Empty when the address gives fewer than two letters to go on.
-export function nameFromEmail(value) {
-  const local = (value || '').split('@')[0];
-  const m = /[A-Za-z]+/.exec(local);
-  return m && m[0].length >= 2 ? m[0][0].toUpperCase() + m[0].slice(1).toLowerCase() : '';
-}

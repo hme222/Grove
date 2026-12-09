@@ -93,6 +93,12 @@ afterEach(() => {
   container.remove();
 });
 
+test('Today greets the person by the name they gave', async () => {
+  mockUser = { display_name: 'Hillary', username: 'h' };
+  await mount();
+  expect(q('today-greeting').textContent).toMatch(/^Good (morning|afternoon|evening), Hillary$/);
+});
+
 describe('gentle wording', () => {
   test('a plant past schedule reads as a check-in, with days since watering', async () => {
     await mount();

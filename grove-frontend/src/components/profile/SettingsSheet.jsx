@@ -9,7 +9,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 const SWIPE_CLOSE_PX = 80;
 let sheetSeq = 0;
 
-export default function SettingsSheet({ open, onClose, title, testId, opener, fallbackFocus, children }) {
+export default function SettingsSheet({ open, onClose, title, testId, opener, fallbackFocus, description, children }) {
   const titleRef = useRef(null);
   const bodyRef = useRef(null);
   const innerRef = useRef(null);
@@ -159,7 +159,7 @@ export default function SettingsSheet({ open, onClose, title, testId, opener, fa
               </DialogPrimitive.Close>
             </div>
           </div>
-          <DialogPrimitive.Description className="sr-only">{`${title} settings. Changes save by themselves.`}</DialogPrimitive.Description>
+          <DialogPrimitive.Description className="sr-only">{description || `${title} settings. Changes save by themselves.`}</DialogPrimitive.Description>
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               ref={setBodyRef}

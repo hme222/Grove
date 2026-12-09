@@ -152,10 +152,15 @@ def test_signup_with_a_username_still_works_as_it_did(api):
     assert out["user"]["display_name"] == "Pat"
 
 
-def test_signup_without_a_username_makes_one_from_the_email_and_a_first_name(api):
+def test_signup_without_a_name_makes_a_username_but_never_guesses_a_name(api):
     out = register(api, email="maya.r88@gmail.com")
     assert out["user"]["username"] == "maya.r88"
-    assert out["user"]["display_name"] == "Maya"
+    assert out["user"]["display_name"] == ""
+
+
+def test_signup_keeps_the_name_the_person_typed_without_stray_spaces(api):
+    assert register(api, email="m@x.com", display_name="  Mary Ann ")["user"]["display_name"] == "Mary Ann"
+    assert register(api, email="n@x.com", display_name="   ")["user"]["display_name"] == ""
 
 
 def test_a_taken_username_gets_digits_added(api):

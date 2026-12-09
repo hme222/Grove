@@ -285,16 +285,3 @@ def username_from_email(email: str, attempt: int = 0) -> str:
     local = (email or "").split("@")[0].lower()
     base = "".join(ch for ch in local if ch.isalnum() or ch in "._-")[:20] or "grower"
     return base if attempt == 0 else f"{base}{secrets.randbelow(9000) + 1000}"
-
-
-def display_name_from_email(email: str) -> str:
-    """The leading letters of the address, capitalised ("maya.r88@x.com" -> "Maya").
-    Empty when there are fewer than two letters to go on."""
-    local = (email or "").split("@")[0]
-    letters = ""
-    for ch in local:
-        if ch.isalpha():
-            letters += ch
-        elif letters:
-            break
-    return letters.capitalize() if len(letters) >= 2 else ""

@@ -34,6 +34,7 @@ import { actionErrorMessage } from '../lib/errors';
 import { impactLight, impactMedium } from '../lib/haptics';
 import { useAuth } from '../contexts/AuthContext';
 import { dueLabel, careStep } from '../lib/careCopy';
+import { greeting, personName } from '../lib/personName';
 import { hasBeenCaredFor } from '../lib/careActions';
 import { useCareTextDetail } from '../lib/careTextMode';
 import UndoSnackbar from '../components/UndoSnackbar';
@@ -262,6 +263,7 @@ export default function CarePage() {
       <PageHeader title="Today">
         <CareTabs />
       </PageHeader>
+      <p className="max-w-content mx-auto px-4 pt-3 font-plant text-xl text-grove-cream break-words" data-testid="today-greeting">{greeting(personName(user))}</p>
       {showBanner && <FirstSessionBanner />}
 
       <div className="max-w-content mx-auto px-4 pt-4 pb-4 space-y-3">

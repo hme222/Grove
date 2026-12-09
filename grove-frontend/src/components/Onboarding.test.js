@@ -6,7 +6,7 @@ import { Onboarding, firstName } from './Onboarding';
 import { authAPI, userAPI, zoneAPI, lessonAPI } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { PLAN_QUESTIONS } from '@/constants/onboardingQuiz';
-import { suggestEmail, looksLikeEmail, nameFromEmail } from '@/lib/emailSuggest';
+import { suggestEmail, looksLikeEmail } from '@/lib/emailSuggest';
 
 jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn() }), { virtual: true });
 jest.mock('@/lib/api', () => ({
@@ -214,7 +214,7 @@ test('the password can be shown and hidden', async () => {
   expect(q('signup-password').type).toBe('text');
 });
 
-test('creating an account sends no username, uses the first name from the email, and with verification off goes to the zone step', async () => {
+test('creating an account sends no username, never guesses a name from the email, and with verification off goes to the zone step', async () => {
   auth.register.mockResolvedValue({ user: { id: 'u', onboarding_complete: false } });
   await mount();
   await toAccount();
@@ -223,11 +223,29 @@ test('creating an account sends no username, uses the first name from the email,
   await type(q('signup-confirm'), 'secret12');
   await click(q('signup-submit'));
   await flush();
-  expect(auth.register).toHaveBeenCalledWith(undefined, 'maya.r88@gmail.com', 'secret12', 'Maya');
+  expect(auth.register).toHaveBeenCalledWith(undefined, 'maya.r88@gmail.com', 'secret12', undefined);
   expect(q('onboarding-steps')).not.toBeNull();
   await pastIntro();
   expect(q('onboarding-zone')).not.toBeNull();
   expect(q('onboarding-progress').textContent).toBe('Step 2 of 3 · Your space');
+});
+
+test('the optional name is asked first and sent as typed, trimmed', async () => {
+  auth.register.mockResolvedValue({ user: { id: 'u', onboarding_complete: false } });
+  await mount();
+  await toAccount();
+  const name = q('signup-name');
+  expect(container.querySelector('label[for="signup-name"]').textContent).toBe('What should we call you? (optional)');
+  expect(name.getAttribute('autocomplete')).toBe('given-name');
+  expect(name.maxLength).toBe(60);
+  expect(name.compareDocumentPosition(q('signup-email')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await type(name, '  Mary Ann ');
+  await type(q('signup-email'), 'x99@gmail.com');
+  await type(q('signup-password'), 'secret12');
+  await type(q('signup-confirm'), 'secret12');
+  await click(q('signup-submit'));
+  await flush();
+  expect(auth.register).toHaveBeenCalledWith(undefined, 'x99@gmail.com', 'secret12', 'Mary Ann');
 });
 
 test('with verification on, a new unconfirmed account is sent to the check-your-email screen', async () => {
@@ -568,9 +586,6 @@ test('email helpers', () => {
   expect(looksLikeEmail('maya@gmail.com')).toBe(true);
   expect(looksLikeEmail('maya@gmail')).toBe(false);
   expect(looksLikeEmail('maya gmail.com')).toBe(false);
-  expect(nameFromEmail('maya.r88@gmail.com')).toBe('Maya');
-  expect(nameFromEmail('x1@y.com')).toBe('');
-  expect(nameFromEmail('JORDAN_lee@y.com')).toBe('Jordan');
   expect(firstName('Ana Lopez')).toBe('Ana');
   expect(firstName('maya.r88')).toBe('');
   expect(firstName('')).toBe('');

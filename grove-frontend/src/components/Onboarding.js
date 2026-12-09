@@ -17,6 +17,7 @@ import { QuizIntroStep, QuestionStep } from './onboarding/QuizSteps';
 import { BuildingStep, PlanStep } from './onboarding/PlanSteps';
 import StepScreen, { StepActions, Underlined } from './onboarding/StepScreen';
 import PhotoBand from './PhotoBand';
+import { personName } from '@/lib/personName';
 import * as features from '@/lib/features';
 
 // The first-run flow, from the Figma file "Grove App" (Full Onboarding, with the Sill-style additions):
@@ -263,7 +264,7 @@ export function Onboarding({ onComplete, replay = false, launchIntro = false }) 
   // A save error belongs to the screen it happened on.
   useEffect(() => { setFinishError(''); }, [stage]);
 
-  const greetName = name || firstName(user && user.display_name);
+  const greetName = name || personName(user);
 
   const finish = async ({ to, planned } = {}) => {
     setFinishing(true);
@@ -281,7 +282,7 @@ export function Onboarding({ onComplete, replay = false, launchIntro = false }) 
   const skipIntro = () => finish();
 
   const afterAccount = ({ user: created, name: given, sso }) => {
-    setName(firstName(given));
+    setName(sso ? firstName(given) : given || '');
     if (sso && created && created.onboarding_complete) { onComplete(); return; }
     if (!sso && config && config.email_verification && created && created.email_confirmed === false) setStage('check-email');
     else setStage('steps');

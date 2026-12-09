@@ -594,6 +594,7 @@ class RefreshInput(BaseModel):
 
 @api_router.post("/auth/register", dependencies=[Depends(rate_limit.by_ip("register", rate_limit.REGISTER_IP))])
 async def register(input: RegisterInput):
+    content_filter.check(input.display_name, "profile_display_name", "new account")
     return await _register_account(input)
 
 
@@ -638,7 +639,6 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
     input.email = _normalize_email(input.email)
     if not input.username:
         input.username = await _unused_username(input.email)
-        input.display_name = input.display_name or auth_flow.display_name_from_email(input.email) or input.username
     if await _find_user_by_email(input.email):
         raise HTTPException(status_code=400, detail="Email already registered")
     if await db.users.find_one({"username": input.username}):
@@ -647,7 +647,7 @@ async def _register_account(input: RegisterInput, sso_provider: Optional[str] = 
     user = {
         "id": user_id, "username": input.username, "email": input.email,
         "password_hash": hash_password(input.password),
-        "display_name": input.display_name or input.username,
+        "display_name": (input.display_name or "").strip(),  # what they asked to be called, never guessed from the email
         "bio": "", "avatar_url": "", "location": "",
         "profile_public": False, "care_public": False,
         "collection_public": True, "streak_public": True,
@@ -1366,6 +1366,8 @@ class UserUpdate(BaseModel):
 @api_router.patch("/users/me")
 async def update_me(input: UserUpdate, current_user: dict = Depends(get_current_user)):
     updates = {k: v for k, v in input.model_dump().items() if v is not None}
+    if "display_name" in updates:
+        updates["display_name"] = updates["display_name"].strip()
     for field in ("display_name", "bio"):
         content_filter.check(updates.get(field), f"profile_{field}", current_user['user_id'])
     # Phase 14C — auto-resolve hardiness zone if location changed but zone wasn't

@@ -280,3 +280,50 @@ test('Pip does not peek in while a sheet is open', async () => {
   expect(el('care-style-sheet')).not.toBeNull();
   expect(el('pip-peek')).toBeNull();
 });
+
+const typeName = async (value) => {
+  const input = el('edit-name-input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const openName = async () => {
+  await act(async () => { el('profile-edit-name').focus(); el('profile-edit-name').click(); });
+  await act(async () => {});
+};
+const saveName = async () => {
+  await act(async () => { el('edit-name-save').click(); });
+  await act(async () => { await tick(); });
+};
+
+test('someone with no name is offered Add your name; saving it shows it and returns focus', async () => {
+  mockUser = { ...mockUser, display_name: '' };
+  await mount();
+  expect(el('profile-name').textContent).toBe('@fern');
+  expect(el('profile-edit-name').textContent).toBe('Add your name');
+  await openName();
+  expect(document.querySelector('label[for="edit-name-input"]').textContent).toBe('What should we call you?');
+  await typeName('  Hillary ');
+  await saveName();
+  expect(userAPI.updateMe).toHaveBeenCalledWith({ display_name: 'Hillary' });
+  expect(el('name-sheet')).toBeNull();
+  expect(el('profile-name').textContent).toBe('Hillary');
+  expect(el('profile-edit-name').textContent).toBe('Edit name');
+  expect(document.activeElement).toBe(el('profile-edit-name'));
+});
+
+test('a name that fails to save keeps the sheet and the typing, and says why', async () => {
+  mockUser = { ...mockUser, display_name: 'Fern' };
+  userAPI.updateMe.mockRejectedValue(new Error('offline'));
+  await mount();
+  await openName();
+  expect(el('edit-name-input').value).toBe('Fern');
+  await typeName('Hillary');
+  await saveName();
+  expect(el('edit-name-input').value).toBe('Hillary');
+  expect(el('edit-name-error').getAttribute('role')).toBe('alert');
+  expect(el('edit-name-error').textContent).toContain('Check your connection');
+  expect(el('edit-name-input').getAttribute('aria-describedby')).toContain('edit-name-error');
+  expect(el('profile-name').textContent).toBe('Fern');
+});

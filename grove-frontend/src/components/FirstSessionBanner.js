@@ -41,8 +41,6 @@ export default function FirstSessionBanner() {
     }
   };
 
-  const displayName = user.display_name || user.username || 'there';
-
   return (
     <div
       data-testid="first-session-banner"
@@ -55,7 +53,7 @@ export default function FirstSessionBanner() {
         </div>
         <div className="flex-1 min-w-0 space-y-1">
           <p className="font-ui text-sm font-semibold text-grove-cream">
-            Welcome to FloraGrove, {displayName}
+            Welcome to FloraGrove
           </p>
           <p className="font-ui text-sm leading-snug text-grove-cream">
             Your first 90 seconds: add a plant, log one care action, take one photo. That's the loop. Everything else grows from there.

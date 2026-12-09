@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { Button, buttonVariants } from '../components/ui/button';
 import { useAuth } from '../contexts/AuthContext';
 import { notificationAPI } from '../lib/api';
+import { personName } from '../lib/personName';
 import { usePipPrefs } from '../lib/pipPrefs';
 import { ZIP_ZONE_ENABLED, FLORIST_ENABLED, COMMUNITY_ENABLED } from '../lib/features';
 import { PageHeader } from '../components/PageHeader';
@@ -16,6 +17,7 @@ import PipSheetBody from '../components/profile/PipSheetBody';
 import AboutSheetBody from '../components/profile/AboutSheetBody';
 import DeleteAccountSheetBody from '../components/profile/DeleteAccountSheetBody';
 import BlockedPeopleBody from '../components/profile/BlockedPeopleBody';
+import NameSheetBody from '../components/profile/NameSheetBody';
 import tileStates from '../components/profile/tileStates';
 
 // Six tiles. Lessons and Notifications go to their own pages; the rest open a settings sheet.
@@ -29,6 +31,7 @@ const TILES = [
 ];
 
 const SHEETS = [
+  { id: 'name', title: 'Your name', description: 'Type your name, then choose Save.', Body: NameSheetBody },
   { id: 'tutorials', title: 'Tutorials', Body: TutorialsSheetBody },
   { id: 'care-style', title: 'Care style', Body: CareStyleSheetBody },
   { id: 'home', title: 'Your home', Body: HomeSheetBody },
@@ -62,6 +65,7 @@ export default function ProfilePage() {
 
   const states = tileStates(user, { pipOn, peeksPref, notifPrefs, zipZone: ZIP_ZONE_ENABLED });
   const closeSheet = () => setOpenSheet(null);
+  const name = personName(user);
   const isPro = user?.tier === 'pro' || user?.tier === 'florist_pro';
 
   return (
@@ -75,14 +79,17 @@ export default function ProfilePage() {
           <div className="flex flex-wrap items-center gap-4">
             <div aria-hidden="true" className="w-16 h-16 shrink-0 rounded-pill bg-grove-canopy flex items-center justify-center border-hairline border-grove-fernLine">
               <span className="font-plant text-grove-sprout text-2xl">
-                {(user?.display_name || user?.username || 'G')[0].toUpperCase()}
+                {(name || user?.username || 'G')[0].toUpperCase()}
               </span>
             </div>
             <div className="min-w-32 flex-1">
-              <h2 className="font-plant text-grove-cream text-xl break-words">{user?.display_name || user?.username}</h2>
-              <p className="font-latin text-xs text-grove-cream break-words">@{user?.username}</p>
+              <h2 className="font-plant text-grove-cream text-xl break-words" data-testid="profile-name">{name || `@${user?.username}`}</h2>
+              {name && <p className="font-latin text-xs text-grove-cream break-words">@{user?.username}</p>}
               {user?.location && <p className="font-ui text-xs text-grove-cream mt-0.5 break-words">{user.location}</p>}
             </div>
+            <Button type="button" variant="outline" ref={openers.current.name} onClick={() => setOpenSheet('name')} data-testid="profile-edit-name">
+              {name ? 'Edit name' : 'Add your name'}
+            </Button>
           </div>
         </div>
 
@@ -201,17 +208,18 @@ export default function ProfilePage() {
         )}
       </div>
 
-      {SHEETS.map(({ id, title, Body }) => (
+      {SHEETS.map(({ id, title, description, Body }) => (
         <SettingsSheet
           key={id}
           open={openSheet === id}
           onClose={closeSheet}
           title={title}
+          description={description}
           testId={`${id}-sheet`}
           opener={openers.current[id]}
           fallbackFocus={titleRef}
         >
-          <Body />
+          <Body onDone={closeSheet} />
         </SettingsSheet>
       ))}
     </div>
