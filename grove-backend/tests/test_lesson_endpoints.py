@@ -221,6 +221,40 @@ def test_other_lessons_complete_without_a_plant(make_client):
     assert client.post("/api/lessons/plant-er/complete").status_code == 200
 
 
+# ---------- the first lesson on Today ----------
+
+def test_the_first_lesson_and_its_reason_come_from_the_quiz_until_it_is_done(make_client):
+    _, client = make_client()
+    client.post("/api/users/me/quiz", json={"plan_answers": {"q3": "routine"}})
+    body = client.get("/api/lessons/queue").json()
+    assert body["first_lesson"] == "habit-stacking"
+    assert body["first_lesson_reason"] == "routine"
+    client.post("/api/lessons/soil-finger-test/complete")
+    assert client.get("/api/lessons/queue").json()["first_lesson"] == "habit-stacking"
+    client.post("/api/lessons/habit-stacking/complete")
+    assert client.get("/api/lessons/queue").json()["first_lesson"] is None
+
+
+@pytest.mark.parametrize("answers", [
+    {},  # everything skipped
+    {"q1": "loved_and_lost"},  # only the win question skipped
+    {"q1": "gift", "q2": "nutrients", "q3": "routine"},  # outvoted, so it is not why
+])
+def test_no_reason_when_the_win_answer_did_not_pick_the_lesson(make_client, answers):
+    _, client = make_client()
+    client.post("/api/users/me/quiz", json={"plan_answers": answers})
+    body = client.get("/api/lessons/queue").json()
+    assert body["first_lesson"]
+    assert body["first_lesson_reason"] is None
+
+
+def test_no_first_lesson_for_someone_who_never_saw_the_quiz(make_client):
+    _, client = make_client()
+    body = client.get("/api/lessons/queue").json()
+    assert body["first_lesson"] is None
+    assert body["first_lesson_reason"] is None
+
+
 # ---------- weekly check-ins ----------
 
 def test_finishing_a_lesson_counts_as_a_check_in(make_client):

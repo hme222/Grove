@@ -1512,6 +1512,9 @@ async def _lesson_queue_for(user_id: str) -> dict:
     return {
         "primary_track": track,
         "queue": tracks_mod.build_lesson_queue(track, done),
+        # Today keeps this one at the top until it is done. The reason is a q3 option id, or None.
+        "first_lesson": tracks_mod.first_lesson(user.get("primary_track"), done),
+        "first_lesson_reason": tracks_mod.first_lesson_reason(user.get("primary_track"), user.get("quiz_plan_answers")),
         "completed": done,
         "library": list(tracks_mod.LIBRARY_LESSON_IDS),
         "up_next": "window-map" if "light-basics" in done and "window-map" not in done else None,

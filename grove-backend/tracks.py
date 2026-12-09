@@ -74,6 +74,23 @@ def build_lesson_queue(primary_track: Optional[str], completed: Optional[Iterabl
     return [lesson for lesson in (first, second) if lesson not in done]
 
 
+def first_lesson(primary_track: Optional[str], completed: Optional[Iterable[str]]) -> Optional[str]:
+    """The lesson the quiz picked, or None once it is done or when no track was ever saved."""
+    lesson = TRACK_LESSON.get(primary_track)
+    return None if lesson in set(completed or []) else lesson
+
+
+def first_lesson_reason(primary_track: Optional[str], plan_answers: Optional[dict]) -> Optional[str]:
+    """The answer to "What would feel like a win?" (q3), only when it points at the saved track.
+
+    An answer that was outvoted did not pick the lesson, so it is never given as the reason.
+    """
+    answer = plan_answers.get("q3") if isinstance(plan_answers, dict) else None
+    if primary_track and PLAN_QUESTIONS["q3"].get(answer) == primary_track:
+        return answer
+    return None
+
+
 def with_legacy_credit(done: Iterable[str]) -> List[str]:
     """Show Part 1 of the light lessons as done for anyone who finished the retired lesson.
 

@@ -16,6 +16,8 @@ import FirstSessionBanner, { isFirstSessionBannerShown } from '../components/Fir
 import SetupNote from '../components/SetupNote';
 import ToxicityBadge from '../components/ToxicityBadge';
 import NextLessonCard from '../components/NextLessonCard';
+import FirstLessonCard from '../components/FirstLessonCard';
+import { useLessonQueue } from '../lib/useLessonQueue';
 import LightPromptCard from '../components/LightPromptCard';
 import PipNoteCard from '../components/PipNoteCard';
 import PhotoBand from '../components/PhotoBand';
@@ -89,6 +91,7 @@ const WATER_ERROR_TOAST = 'water-error';
 export default function CarePage() {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
+  const lessonQueue = useLessonQueue();
   const [plants, setPlants] = useState([]);
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
@@ -264,6 +267,11 @@ export default function CarePage() {
         <CareTabs />
       </PageHeader>
       <p className="max-w-content mx-auto px-4 pt-3 font-plant text-xl text-grove-cream break-words" data-testid="today-greeting">{greeting(personName(user))}</p>
+      {lessonQueue.firstLesson && (
+        <div className="max-w-content mx-auto px-4 pt-3">
+          <FirstLessonCard lessonId={lessonQueue.firstLesson} reason={lessonQueue.reason} />
+        </div>
+      )}
       {showBanner && <FirstSessionBanner />}
 
       <div className="max-w-content mx-auto px-4 pt-4 pb-4 space-y-3">
@@ -429,7 +437,7 @@ export default function CarePage() {
         <div className="divide-y-hairline divide-grove-fernLine/25 rounded-card border-hairline border-grove-moss bg-grove-canopy px-5" data-testid="pip-note">
           <LightPromptCard embedded />
           {!(allPlantsLoaded && allPlants.length === 0) && !showBanner && <DailyMissionCard embedded />}
-          <NextLessonCard embedded />
+          <NextLessonCard embedded queue={lessonQueue} />
           {user?.nook_enabled ? <PipNoteCard embedded /> : <DailyTriviaCard embedded />}
         </div>
         {/* "Working toward" (pinned badge goals) is left out while badges are dormant (scope-v1); its Manage link

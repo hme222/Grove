@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import NextLessonCard from './NextLessonCard';
+import { useLessonQueue } from '../lib/useLessonQueue';
 import { lessonAPI } from '../lib/api';
 
 jest.mock('../lib/api', () => ({ lessonAPI: { queue: jest.fn() } }));
@@ -14,6 +15,10 @@ jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }), { vir
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+function Today() {
+  return <NextLessonCard queue={useLessonQueue()} />;
+}
+
 let container;
 let root;
 
@@ -21,7 +26,7 @@ const q = (id) => container.querySelector(`[data-testid="${id}"]`);
 const click = (el) => act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 const mount = async () => {
   await act(async () => {
-    root.render(<NextLessonCard />);
+    root.render(<Today />);
   });
   await act(async () => {});
 };
@@ -106,5 +111,12 @@ test('the queue wins over the suggestion', async () => {
 test('with neither it shows the quiet link to the lessons', async () => {
   lessonAPI.queue.mockResolvedValue({ data: { queue: [], up_next: null } });
   await mount();
+  expect(q('lessons-link')).not.toBeNull();
+});
+
+test('while the first lesson is at the top of Today, only the quiet link is left here', async () => {
+  lessonAPI.queue.mockResolvedValue({ data: { queue: ['plant-er'], first_lesson: 'plant-er' } });
+  await mount();
+  expect(q('next-lesson-card')).toBeNull();
   expect(q('lessons-link')).not.toBeNull();
 });

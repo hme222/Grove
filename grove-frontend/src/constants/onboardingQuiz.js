@@ -33,13 +33,14 @@ export const PLAN_QUESTIONS = [
     id: 'q3',
     heading: 'What would feel like a win?',
     why: 'Why we ask: so your plan aims at what you want from it.',
+    // `said` finishes "You said you want …" on Today.
     options: [
-      { id: 'inspiration', icon: 'sparkles', label: 'A little green inspiration' },
-      { id: 'confidence', icon: 'smile', label: 'Confidence, less worry' },
-      { id: 'save_gift', icon: 'life-buoy', label: 'Saving a plant I was given' },
-      { id: 'routine', icon: 'calendar', label: 'A simple care routine' },
-      { id: 'advanced', icon: 'sliders', label: 'Dialing in advanced care' },
-      { id: 'skip_basics', icon: 'fast-forward', label: 'Skipping the basics' },
+      { id: 'inspiration', icon: 'sparkles', label: 'A little green inspiration', said: 'a little green inspiration' },
+      { id: 'confidence', icon: 'smile', label: 'Confidence, less worry', said: 'more confidence and less worry' },
+      { id: 'save_gift', icon: 'life-buoy', label: 'Saving a plant I was given', said: 'to save a plant you were given' },
+      { id: 'routine', icon: 'calendar', label: 'A simple care routine', said: 'a simple care routine' },
+      { id: 'advanced', icon: 'sliders', label: 'Dialing in advanced care', said: 'to dial in advanced care' },
+      { id: 'skip_basics', icon: 'fast-forward', label: 'Skipping the basics', said: 'to skip the basics' },
     ],
   },
   {
@@ -61,4 +62,10 @@ export const answerLabel = (questionId, answerId) => {
   const q = PLAN_QUESTIONS.find((item) => item.id === questionId);
   const o = q && q.options.find((item) => item.id === answerId);
   return o ? o.label : '';
+};
+
+// "You said you want a simple care routine." Empty when there is nothing to say.
+export const winSentence = (answerId) => {
+  const win = PLAN_QUESTIONS.find((item) => item.id === 'q3').options.find((item) => item.id === answerId);
+  return win ? `You said you want ${win.said}.` : '';
 };

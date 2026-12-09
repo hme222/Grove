@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import CarePage from './CarePage';
-import { careAPI, waterAPI, plantAPI, userAPI, notificationsAPI, statsAPI } from '../lib/api';
+import { careAPI, waterAPI, plantAPI, userAPI, notificationsAPI, statsAPI, lessonAPI } from '../lib/api';
 import { toast } from 'sonner';
 
 jest.mock('../lib/api', () => ({
@@ -11,6 +11,7 @@ jest.mock('../lib/api', () => ({
   userAPI: { updateMe: jest.fn() },
   notificationsAPI: { scheduleReviews: jest.fn() },
   statsAPI: { getStats: jest.fn(), getCheckIns: jest.fn() },
+  lessonAPI: { queue: jest.fn() },
   getFileUrl: (p) => p,
 }));
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn(), message: jest.fn() } }));
@@ -20,7 +21,8 @@ const mockUpdateUser = jest.fn();
 let mockUser = {};
 jest.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: mockUser, updateUser: mockUpdateUser }) }));
 // Jest here cannot load react-router-dom v7 or the `@/` alias.
-jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn() }), { virtual: true });
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }), { virtual: true });
 jest.mock('@/constants/emptyStates', () => ({ EMPTY_STATES: { care_all_done: { heading: 'All caught up!' }, collection_zero_plants: { heading: 'Your grove starts here' } } }), { virtual: true });
 jest.mock('../components/PageHeader', () => ({
   PageHeader: ({ rightContent, children }) => <header>{rightContent}{children}</header>,
@@ -97,6 +99,42 @@ test('Today greets the person by the name they gave', async () => {
   mockUser = { display_name: 'Hillary', username: 'h' };
   await mount();
   expect(q('today-greeting').textContent).toMatch(/^Good (morning|afternoon|evening), Hillary$/);
+});
+
+describe('the first lesson', () => {
+  const withQueue = async (data) => {
+    mockUser = { primary_track: 'steady_sprout' };
+    lessonAPI.queue.mockResolvedValue({ data });
+    await mount();
+  };
+
+  test('sits above the plants, says why, and opens', async () => {
+    await withQueue({ queue: ['habit-stacking'], first_lesson: 'habit-stacking', first_lesson_reason: 'routine' });
+    const card = q('first-lesson-card');
+    expect(card.textContent).toContain('Habit stacking');
+    expect(q('first-lesson-why').textContent).toBe('You said you want a simple care routine.');
+    expect(card.compareDocumentPosition(q('care-card')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => q('first-lesson-start').click());
+    expect(mockNavigate).toHaveBeenCalledWith('/lessons/habit-stacking');
+  });
+
+  test('with no reason, it says what the lesson is instead', async () => {
+    await withQueue({ queue: ['habit-stacking'], first_lesson: 'habit-stacking', first_lesson_reason: null });
+    expect(q('first-lesson-why').textContent).toBe('Tie plant care to a habit you already have.');
+  });
+
+  test('leaves the top once it is done', async () => {
+    await withQueue({ queue: ['soil-finger-test'], first_lesson: null });
+    expect(q('first-lesson-card')).toBeNull();
+  });
+
+  test('a failed request never blocks the plants', async () => {
+    mockUser = { primary_track: 'steady_sprout' };
+    lessonAPI.queue.mockRejectedValue(new Error('network'));
+    await mount();
+    expect(q('first-lesson-card')).toBeNull();
+    expect(q('care-card')).not.toBeNull();
+  });
 });
 
 describe('gentle wording', () => {

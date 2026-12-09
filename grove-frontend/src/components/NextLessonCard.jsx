@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { lessonAPI } from '../lib/api';
 import { LESSON_META, lessonPath } from '../lessons/lessonMeta';
 import { cn } from '../lib/utils';
 import { buttonVariants } from './ui/button';
@@ -10,32 +9,15 @@ import { buttonVariants } from './ui/button';
 // Care Today's way into the lessons. With a saved track it shows the next
 // unfinished lesson. Everyone else, and anyone whose lesson cannot be shown,
 // gets a quiet link to the lessons list, so the lessons are always reachable.
-export default function NextLessonCard({ embedded = false }) {
+// Pass Today's `queue` (from useLessonQueue). While the first lesson is at the top of Today, this is the quiet link.
+export default function NextLessonCard({ embedded = false, queue }) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const hasTrack = !!user?.primary_track;
-  const [state, setState] = useState({ loaded: false, lessonId: null });
-
-  useEffect(() => {
-    if (!hasTrack) return undefined;
-    let alive = true;
-    lessonAPI
-      .queue()
-      .then((res) => {
-        if (alive) setState({ loaded: true, lessonId: res.data?.queue?.[0] || res.data?.up_next || null });
-      })
-      .catch(() => {
-        if (alive) setState({ loaded: true, lessonId: null });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [hasTrack]);
 
   if (!user) return null;
-  if (hasTrack && !state.loaded) return null;
+  if (!queue.loaded) return null;
 
-  const lesson = state.lessonId ? LESSON_META[state.lessonId] : null;
+  const lesson = queue.lessonId && !queue.firstLesson ? LESSON_META[queue.lessonId] : null;
 
   if (!lesson) {
     if (embedded) {
@@ -88,7 +70,7 @@ export default function NextLessonCard({ embedded = false }) {
       </div>
       <button
         type="button"
-        onClick={() => navigate(lessonPath(state.lessonId))}
+        onClick={() => navigate(lessonPath(queue.lessonId))}
         className={cn(buttonVariants(), "shrink-0")}
         data-testid="next-lesson-start"
       >
